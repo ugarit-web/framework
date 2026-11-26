@@ -9,6 +9,7 @@ use Heritage\Database\Eloquent\Builder;
 use Heritage\Database\Eloquent\Model;
 use Heritage\Database\Eloquent\Relations\HasMany;
 use Heritage\Database\Eloquent\Relations\HasOne;
+use Heritage\Database\Eloquent\Relations\Relation;
 use Heritage\Database\Eloquent\RuntimeTranslation;
 use Heritage\Database\Eloquent\SoftDeletes;
 use Heritage\Support\Str;
@@ -264,7 +265,7 @@ trait Translatable
     /**
      * All translations of this model.
      */
-    public function translations(): HasMany
+    public function translations(): Relation
     {
         $instance = $this->newTranslation();
 
@@ -276,7 +277,7 @@ trait Translatable
     /**
      * The translations for the current and fallback locales (eager-loaded by default).
      */
-    public function localizedTranslations(): HasMany
+    public function localizedTranslations(): Relation
     {
         $values = array_values(array_filter(
             array_map(fn ($code) => $this->toLocaleStorage($code), $this->localizedCodes()),
