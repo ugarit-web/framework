@@ -46,7 +46,7 @@ class Application extends Container implements ApplicationContract, CachesConfig
      *
      * @var string
      */
-    const VERSION = '1.00.00';
+    const VERSION = '1.04.03';
 
     /**
      * The base path for the Ugarit installation.
