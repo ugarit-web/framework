@@ -7,6 +7,8 @@ use Heritage\Console\ConfirmableTrait;
 use Heritage\Console\Prohibitable;
 use Heritage\Database\ConnectionResolverInterface as Resolver;
 use Heritage\Database\Eloquent\Model;
+use Heritage\Support\Artifact;
+use Heritage\Support\Str;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 #[AsCommand(name: 'db:seed')]
@@ -55,6 +57,10 @@ class SeedCommand extends Command
     /**
      * Execute the console command.
      *
+     * Runs either a specific artifact seeder, an explicit seeder class, the legacy
+     * root DatabaseSeeder when present, or automatically discovers and executes
+     * all enabled modular artifact seeders in topological dependency order.
+     *
      * @return int
      */
     public function handle()
@@ -69,14 +75,98 @@ class SeedCommand extends Command
 
         $this->resolver->setDefaultConnection($this->getDatabase());
 
-        $seeder = $this->getSeeder();
+        try {
+            // When no explicit --artifact or custom seeder class is requested and no root
+            // DatabaseSeeder exists, automatically seed all enabled artifacts topologically.
+            if ($this->shouldAutoDiscoverArtifactSeeders()) {
+                $this->seedDiscoveredArtifacts();
+
+                return self::SUCCESS;
+            }
+
+            $seeder = $this->getSeeder();
+
+            $requestedClass = $this->input->getArgument('class') ?? $this->input->getOption('class');
+
+            $shouldReportProgress = ! in_array($requestedClass, [
+                'Database\\Seeders\\DatabaseSeeder', 'DatabaseSeeder',
+            ]);
+
+            $this->runSeederInstance($seeder, $shouldReportProgress);
+        } finally {
+            if ($previousConnection) {
+                $this->resolver->setDefaultConnection($previousConnection);
+            }
+        }
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Determine whether the command should auto-discover and run artifact seeders.
+     *
+     * Returns true when the caller did not specify --artifact or a custom class,
+     * and neither Database\Seeders\DatabaseSeeder nor DatabaseSeeder exists.
+     *
+     * @return bool
+     */
+    protected function shouldAutoDiscoverArtifactSeeders(): bool
+    {
+        if ($this->input->getOption('artifact')) {
+            return false;
+        }
 
         $requestedClass = $this->input->getArgument('class') ?? $this->input->getOption('class');
 
-        $shouldReportProgress = ! in_array($requestedClass, [
-            'Database\\Seeders\\DatabaseSeeder', 'DatabaseSeeder',
-        ]);
+        $isDefaultRootSeeder = in_array($requestedClass, [
+            'Database\\Seeders\\DatabaseSeeder',
+            'DatabaseSeeder',
+            null,
+            '',
+        ], true);
 
+        if (! $isDefaultRootSeeder) {
+            return false;
+        }
+
+        return ! class_exists('Database\\Seeders\\DatabaseSeeder')
+            && ! class_exists('DatabaseSeeder');
+    }
+
+    /**
+     * Discover all enabled modular artifacts, topologically sort them by art.php $requires,
+     * and execute each artifact's primary seeder class if present.
+     *
+     * @return void
+     */
+    protected function seedDiscoveredArtifacts(): void
+    {
+        $seeders = $this->resolveTopologicalArtifactSeeders();
+
+        if (empty($seeders)) {
+            $this->components->warn('No enabled artifact seeders were discovered.');
+
+            return;
+        }
+
+        foreach ($seeders as $seederClass) {
+            $seeder = $this->ugarit->make($seederClass)
+                ->setContainer($this->ugarit)
+                ->setCommand($this);
+
+            $this->runSeederInstance($seeder, true);
+        }
+    }
+
+    /**
+     * Execute a single seeder instance inside Model::unguarded with optional progress output.
+     *
+     * @param  \Heritage\Database\Seeder  $seeder
+     * @param  bool  $shouldReportProgress
+     * @return void
+     */
+    protected function runSeederInstance($seeder, bool $shouldReportProgress): void
+    {
         if ($shouldReportProgress) {
             $this->components->twoColumnDetail(
                 get_class($seeder), '<fg=yellow;options=bold>RUNNING</>'
@@ -85,15 +175,9 @@ class SeedCommand extends Command
 
         $startTime = microtime(true);
 
-        try {
-            Model::unguarded(function () use ($seeder) {
-                $seeder->__invoke();
-            });
-        } finally {
-            if ($previousConnection) {
-                $this->resolver->setDefaultConnection($previousConnection);
-            }
-        }
+        Model::unguarded(function () use ($seeder) {
+            $seeder->__invoke();
+        });
 
         if ($shouldReportProgress) {
             $runTime = number_format((microtime(true) - $startTime) * 1000);
@@ -104,8 +188,144 @@ class SeedCommand extends Command
 
             $this->newLine();
         }
+    }
 
-        return self::SUCCESS;
+    /**
+     * Resolve enabled artifact seeder classes sorted topologically by art.php $requires.
+     *
+     * @return array<int, class-string<\Heritage\Database\Seeder>>
+     */
+    protected function resolveTopologicalArtifactSeeders(): array
+    {
+        $config = $this->ugarit->bound('config') ? $this->ugarit->make('config') : null;
+
+        if ($config && ! $config->get('artifacts.enabled', true)) {
+            return [];
+        }
+
+        $artifactsPath = $config
+            ? (string) $config->get('artifacts.path', $this->ugarit->basePath('artifacts'))
+            : $this->ugarit->basePath('artifacts');
+
+        if (! is_dir($artifactsPath)) {
+            return [];
+        }
+
+        $toggles = $config ? (array) $config->get('artifacts.artifacts', []) : [];
+        $manifests = [];
+
+        // Scan each artifact directory for its art.php manifest and collect enabled artifacts.
+        $entries = scandir($artifactsPath) ?: [];
+        sort($entries);
+
+        foreach ($entries as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+
+            $dir = $artifactsPath.DIRECTORY_SEPARATOR.$entry;
+
+            if (! is_dir($dir)) {
+                continue;
+            }
+
+            $manifestPath = $dir.DIRECTORY_SEPARATOR.'art.php';
+
+            if (! is_file($manifestPath)) {
+                continue;
+            }
+
+            $manifest = require $manifestPath;
+
+            if (! $manifest instanceof Artifact) {
+                continue;
+            }
+
+            $slug = $manifest->id ?: $entry;
+
+            // Respect explicit artifact disable flags in config/artifacts.php.
+            if (array_key_exists($slug, $toggles) && $toggles[$slug] === false) {
+                continue;
+            }
+
+            if (array_key_exists($entry, $toggles) && $toggles[$entry] === false) {
+                continue;
+            }
+
+            // Extract dependency artifact slugs from capability requirements (e.g. "i18n.languages" -> "i18n").
+            $dependencies = [];
+            foreach ($manifest->requires as $requirement) {
+                $depSlug = Str::before((string) $requirement, '.');
+                if ($depSlug !== '' && $depSlug !== $slug) {
+                    $dependencies[] = $depSlug;
+                }
+            }
+
+            $manifests[$slug] = array_values(array_unique($dependencies));
+        }
+
+        // Topologically sort artifact slugs using depth-first traversal with cycle protection.
+        $sortedSlugs = [];
+        $visited = [];
+        $visiting = [];
+
+        $visit = function (string $slug) use (&$visit, &$manifests, &$sortedSlugs, &$visited, &$visiting): void {
+            if (isset($visited[$slug]) || isset($visiting[$slug])) {
+                return;
+            }
+
+            $visiting[$slug] = true;
+
+            foreach ($manifests[$slug] ?? [] as $dependency) {
+                if (isset($manifests[$dependency])) {
+                    $visit($dependency);
+                }
+            }
+
+            unset($visiting[$slug]);
+            $visited[$slug] = true;
+            $sortedSlugs[] = $slug;
+        };
+
+        foreach (array_keys($manifests) as $slug) {
+            $visit($slug);
+        }
+
+        // Map each sorted artifact slug to its primary seeder class when one exists.
+        $seeders = [];
+        foreach ($sortedSlugs as $slug) {
+            $seederClass = $this->resolveArtifactSeederClass($slug);
+
+            if ($seederClass !== null) {
+                $seeders[] = $seederClass;
+            }
+        }
+
+        return $seeders;
+    }
+
+    /**
+     * Resolve the primary seeder class name for a given artifact slug if it exists.
+     *
+     * @param  string  $artifact
+     * @return class-string<\Heritage\Database\Seeder>|null
+     */
+    protected function resolveArtifactSeederClass(string $artifact): ?string
+    {
+        $studlyName = Str::studly($artifact);
+        $candidates = [
+            "Ugarit\\Artifacts\\{$studlyName}\\Database\\Seeders\\{$studlyName}DatabaseSeeder",
+            "Ugarit\\Artifacts\\{$studlyName}\\Database\\Seeders\\DatabaseSeeder",
+            "Ugarit\\Artifacts\\{$studlyName}\\Database\\Seeders\\{$studlyName}Seeder",
+        ];
+
+        foreach ($candidates as $candidate) {
+            if (class_exists($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -116,17 +336,9 @@ class SeedCommand extends Command
     protected function getSeeder()
     {
         if ($artifact = $this->input->getOption('artifact')) {
-            $studlyName = \Heritage\Support\Str::studly($artifact);
-            $candidate1 = "Ugarit\\Artifacts\\{$studlyName}\\Database\\Seeders\\{$studlyName}DatabaseSeeder";
-            $candidate2 = "Ugarit\\Artifacts\\{$studlyName}\\Database\\Seeders\\DatabaseSeeder";
-
-            if (class_exists($candidate1)) {
-                $class = $candidate1;
-            } elseif (class_exists($candidate2)) {
-                $class = $candidate2;
-            } else {
-                $class = "Ugarit\\Artifacts\\{$studlyName}\\Database\\Seeders\\{$studlyName}Seeder";
-            }
+            $resolved = $this->resolveArtifactSeederClass($artifact);
+            $studlyName = Str::studly($artifact);
+            $class = $resolved ?? "Ugarit\\Artifacts\\{$studlyName}\\Database\\Seeders\\{$studlyName}Seeder";
         } else {
             $class = $this->input->getArgument('class') ?? $this->input->getOption('class');
 
