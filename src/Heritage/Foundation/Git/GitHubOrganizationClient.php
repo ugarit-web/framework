@@ -271,7 +271,7 @@ class GitHubOrganizationClient
         }
 
         $responseHeaders = [];
-        curl_setopt_array($ch, [
+        $options = [
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_RETURNTRANSFER => true,
@@ -286,7 +286,15 @@ class GitHubOrganizationClient
 
                 return $len;
             },
-        ]);
+        ];
+
+        // Leverage the operating system's native Root CA store (critical on Windows PHP CLI setups
+        // without curl.cainfo configured in php.ini) while preserving full TLS peer verification.
+        if (defined('CURLOPT_SSL_OPTIONS') && defined('CURLSSLOPT_NATIVE_CA')) {
+            $options[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
+        }
+
+        curl_setopt_array($ch, $options);
 
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
