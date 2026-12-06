@@ -65,16 +65,16 @@ class ArtifactListCommand extends Command
                 $art['id'],
                 $art['name'],
                 $art['version'],
+                $art['source'],
                 $art['models_count'],
                 $art['controllers_count'],
-                $art['services_count'],
                 $art['migrations_count'],
                 $caps,
             ];
         }
 
         $this->table(
-            ['Artifact ID', 'Name / Title', 'Version', 'Models', 'Controllers', 'Services', 'Migrations', 'Capabilities'],
+            ['Artifact ID', 'Name / Title', 'Version', 'Source', 'Models', 'Controllers', 'Migrations', 'Capabilities'],
             $rows
         );
 
@@ -83,60 +83,74 @@ class ArtifactListCommand extends Command
     }
 
     /**
-     * Discover and inspect all artifacts inside the artifacts/ directory.
+     * Discover and inspect all artifacts across vendor packages and the local monorepo `artifacts/` directory.
      *
      * @return array<int, array<string, mixed>>
      */
     protected function discoverArtifacts(): array
     {
-        $artifactsPath = $this->ugarit->basePath('artifacts');
+        $roots = method_exists($this->ugarit, 'artifactSearchRoots')
+            ? $this->ugarit->artifactSearchRoots()
+            : (is_dir($this->ugarit->basePath('artifacts')) ? [['path' => $this->ugarit->basePath('artifacts'), 'source' => 'monorepo']] : []);
 
-        if (! is_dir($artifactsPath)) {
+        if ($roots === []) {
             return [];
         }
 
-        $dirs = glob($artifactsPath . '/*', GLOB_ONLYDIR) ?: [];
-        $artifacts = [];
+        $resolved = [];
 
-        foreach ($dirs as $dir) {
-            $slug = strtolower(basename($dir));
-            $artFile = $dir . '/art.php';
+        foreach ($roots as $rootInfo) {
+            $dirs = glob($rootInfo['path'].'/*', GLOB_ONLYDIR) ?: [];
 
-            $name = Str::studly($slug) . ' Domain';
-            $version = '1.00.00';
-            $capabilities = [];
+            foreach ($dirs as $dir) {
+                $slug = strtolower(basename($dir));
+                $artFile = $dir.'/art.php';
 
-            if (file_exists($artFile)) {
-                try {
-                    $manifest = require $artFile;
-                    if (is_object($manifest)) {
-                        $name = $manifest->name ?? $name;
-                        $version = $manifest->version ?? $version;
-                        $capabilities = $manifest->capabilities ?? [];
-                    }
-                } catch (\Throwable $e) {
-                    // Fallback to basic directory scanning on syntax error
+                if ($rootInfo['source'] === 'vendor' && ! file_exists($artFile)) {
+                    continue;
                 }
+
+                $id = $slug;
+                $name = Str::studly($slug).' Domain';
+                $version = '1.00.00';
+                $capabilities = [];
+
+                if (file_exists($artFile)) {
+                    try {
+                        $manifest = require $artFile;
+                        if (is_object($manifest)) {
+                            $id = (string) ($manifest->id ?? $slug);
+                            $name = $manifest->name ?? $name;
+                            $version = $manifest->version ?? $version;
+                            $capabilities = $manifest->capabilities ?? [];
+                        }
+                    } catch (\Throwable) {
+                        // Fallback to basic directory scanning on syntax error
+                    }
+                }
+
+                $modelsCount = count(glob($dir.'/src/Models/*.php') ?: []);
+                $controllersCount = count(glob($dir.'/src/Http/Controllers/{,*/}*.php', GLOB_BRACE) ?: []);
+                $servicesCount = count(glob($dir.'/src/Services/*.php') ?: []);
+                $migrationsCount = count(glob($dir.'/database/migrations/*.php') ?: []);
+
+                $resolved[$id] = [
+                    'id' => $id,
+                    'name' => $name,
+                    'version' => $version,
+                    'source' => $rootInfo['source'],
+                    'path' => str_replace('\\', '/', ltrim(str_replace($this->ugarit->basePath(), '', $dir), '/\\')),
+                    'models_count' => $modelsCount,
+                    'controllers_count' => $controllersCount,
+                    'services_count' => $servicesCount,
+                    'migrations_count' => $migrationsCount,
+                    'capabilities' => $capabilities,
+                ];
             }
-
-            $modelsCount = count(glob($dir . '/src/Models/*.php') ?: []);
-            $controllersCount = count(glob($dir . '/src/Http/Controllers/*.php') ?: []);
-            $servicesCount = count(glob($dir . '/src/Services/*.php') ?: []);
-            $migrationsCount = count(glob($dir . '/database/migrations/*.php') ?: []);
-
-            $artifacts[] = [
-                'id' => $slug,
-                'name' => $name,
-                'version' => $version,
-                'path' => 'artifacts/' . $slug,
-                'models_count' => $modelsCount,
-                'controllers_count' => $controllersCount,
-                'services_count' => $servicesCount,
-                'migrations_count' => $migrationsCount,
-                'capabilities' => $capabilities,
-            ];
         }
 
-        return $artifacts;
+        ksort($resolved);
+
+        return array_values($resolved);
     }
 }

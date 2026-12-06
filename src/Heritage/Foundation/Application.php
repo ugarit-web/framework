@@ -46,7 +46,7 @@ class Application extends Container implements ApplicationContract, CachesConfig
      *
      * @var string
      */
-    const VERSION = '1.04.04';
+    const VERSION = '1.05.00';
 
     /**
      * The base path for the Ugarit installation.
@@ -929,100 +929,164 @@ class Application extends Container implements ApplicationContract, CachesConfig
     }
 
     /**
-     * Discover and register modular artifacts located in the artifacts directory: their
-     * resources (configuration, migrations, translations, views, routes) are loaded by
-     * convention through ArtifactResourcesServiceProvider, then their own providers registered.
+     * Return the ordered list of root directories scanned for modular artifacts.
+     *
+     * Vendor-installed artifact roots are listed first and the local monorepo `artifacts/`
+     * root is listed last so local monorepo artifacts cleanly override vendor packages
+     * sharing the same artifact ID.
+     *
+     * @return array<int, array{path: string, source: string}>
+     */
+    public function artifactSearchRoots(): array
+    {
+        $config = $this->bound('config') ? $this->make('config') : null;
+        $localPath = $config
+            ? (string) $config->get('artifacts.path', $this->basePath('artifacts'))
+            : $this->basePath('artifacts');
+
+        $roots = [];
+        $vendorOwners = ['ugarit-artifacts'];
+
+        if ($config) {
+            $customOrg = strtolower(trim((string) $config->get('artifacts.git.artifacts_organization', '')));
+            if ($customOrg !== '' && ! in_array($customOrg, $vendorOwners, true)) {
+                $vendorOwners[] = $customOrg;
+            }
+        }
+
+        foreach ($vendorOwners as $owner) {
+            $vendorDir = $this->basePath('vendor'.DIRECTORY_SEPARATOR.$owner);
+            if (is_dir($vendorDir)) {
+                $roots[] = ['path' => $vendorDir, 'source' => 'vendor'];
+            }
+        }
+
+        if (is_dir($localPath)) {
+            $roots[] = ['path' => $localPath, 'source' => 'monorepo'];
+        }
+
+        return $roots;
+    }
+
+    /**
+     * Discover and register modular artifacts located across vendor artifact packages and
+     * the local monorepo artifacts directory: their resources (configuration, migrations,
+     * translations, views, routes) are loaded by convention through ArtifactResourcesServiceProvider,
+     * then their own providers registered. Local monorepo artifacts override vendor packages
+     * sharing the same artifact ID.
      *
      * @param  array<string>  $registered
      * @return void
      */
     protected function discoverAndRegisterArtifacts(array &$registered): void
     {
-        $artifactsPath = $this->make('config')->get('artifacts.path', $this->basePath('artifacts'));
+        $searchRoots = $this->artifactSearchRoots();
 
-        if (! is_dir($artifactsPath)) {
+        if ($searchRoots === []) {
             return;
         }
 
+        $artifactsPath = $this->make('config')->get('artifacts.path', $this->basePath('artifacts'));
         $artifactsConfig = (array) $this->make('config')->get('artifacts.artifacts', []);
 
-        // Autoloader fallback for modular artifacts located in artifacts/
-        spl_autoload_register(function (string $class) use ($artifactsPath): void {
-            if (! str_starts_with($class, 'Ugarit\\Artifacts\\')) {
-                return;
-            }
-
-            $relative = substr($class, strlen('Ugarit\\Artifacts\\'));
-            $parts = explode('\\', $relative);
-            $artifactName = $parts[0];
-            $subPath = implode(DIRECTORY_SEPARATOR, array_slice($parts, 1)) . '.php';
-
-            $candidates = [
-                $artifactsPath . DIRECTORY_SEPARATOR . $artifactName . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . $subPath,
-                $artifactsPath . DIRECTORY_SEPARATOR . strtolower($artifactName) . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . $subPath,
-                $artifactsPath . DIRECTORY_SEPARATOR . $artifactName . DIRECTORY_SEPARATOR . $subPath,
-                $artifactsPath . DIRECTORY_SEPARATOR . strtolower($artifactName) . DIRECTORY_SEPARATOR . $subPath,
-            ];
-
-            foreach ($candidates as $candidate) {
-                if (file_exists($candidate)) {
-                    require_once $candidate;
+        // Autoloader fallback for modular artifacts located in local artifacts/
+        if (is_dir($artifactsPath)) {
+            spl_autoload_register(function (string $class) use ($artifactsPath): void {
+                if (! str_starts_with($class, 'Ugarit\\Artifacts\\')) {
                     return;
                 }
-            }
-        });
 
-        $items = scandir($artifactsPath);
-        if ($items === false) {
-            return;
+                $relative = substr($class, strlen('Ugarit\\Artifacts\\'));
+                $parts = explode('\\', $relative);
+                $artifactName = $parts[0];
+                $subPath = implode(DIRECTORY_SEPARATOR, array_slice($parts, 1)).'.php';
+
+                $candidates = [
+                    $artifactsPath.DIRECTORY_SEPARATOR.$artifactName.DIRECTORY_SEPARATOR.'src'.DIRECTORY_SEPARATOR.$subPath,
+                    $artifactsPath.DIRECTORY_SEPARATOR.strtolower($artifactName).DIRECTORY_SEPARATOR.'src'.DIRECTORY_SEPARATOR.$subPath,
+                    $artifactsPath.DIRECTORY_SEPARATOR.$artifactName.DIRECTORY_SEPARATOR.$subPath,
+                    $artifactsPath.DIRECTORY_SEPARATOR.strtolower($artifactName).DIRECTORY_SEPARATOR.$subPath,
+                ];
+
+                foreach ($candidates as $candidate) {
+                    if (file_exists($candidate)) {
+                        require_once $candidate;
+
+                        return;
+                    }
+                }
+            });
+        }
+
+        // Collect resolved artifacts keyed by ID so local monorepo entries override vendor entries.
+        $resolvedArtifacts = [];
+
+        foreach ($searchRoots as $rootInfo) {
+            $rootDir = $rootInfo['path'];
+            $items = scandir($rootDir);
+            if ($items === false) {
+                continue;
+            }
+
+            foreach ($items as $item) {
+                if ($item === '.' || $item === '..' || str_starts_with($item, '.')) {
+                    continue;
+                }
+
+                $artifactDir = $rootDir.DIRECTORY_SEPARATOR.$item;
+                if (! is_dir($artifactDir)) {
+                    continue;
+                }
+
+                $artFile = $artifactDir.DIRECTORY_SEPARATOR.'art.php';
+                $composerFile = $artifactDir.DIRECTORY_SEPARATOR.'composer.json';
+
+                // In vendor roots, ignore packages that do not declare an art.php manifest.
+                if ($rootInfo['source'] === 'vendor' && ! file_exists($artFile)) {
+                    continue;
+                }
+
+                if (isset($artifactsConfig[$item]) && $artifactsConfig[$item] === false) {
+                    continue;
+                }
+
+                $artifactId = $item;
+                $artifactProviders = [];
+
+                if (file_exists($artFile)) {
+                    $art = require $artFile;
+                    if (is_object($art)) {
+                        $artifactId = (string) ($art->id ?? $item);
+                        if (isset($artifactsConfig[$artifactId]) && $artifactsConfig[$artifactId] === false) {
+                            continue;
+                        }
+                        if (isset($art->providers) && is_array($art->providers)) {
+                            $artifactProviders = array_merge($artifactProviders, $art->providers);
+                        }
+                    }
+                }
+
+                if (file_exists($composerFile)) {
+                    $content = json_decode((string) file_get_contents($composerFile), true);
+                    $ugaritProviders = $content['extra']['ugarit']['providers'] ?? [];
+                    if (is_array($ugaritProviders)) {
+                        $artifactProviders = array_merge($artifactProviders, $ugaritProviders);
+                    }
+                }
+
+                $resolvedArtifacts[(string) $artifactId] = [
+                    'dir' => $artifactDir,
+                    'providers' => array_values(array_unique($artifactProviders)),
+                ];
+            }
         }
 
         $resources = new ArtifactResourcesServiceProvider($this);
         $providersToRegister = [];
 
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-
-            $artifactDir = $artifactsPath . DIRECTORY_SEPARATOR . $item;
-            if (! is_dir($artifactDir)) {
-                continue;
-            }
-
-            // Check if artifact is explicitly disabled in config
-            if (isset($artifactsConfig[$item]) && $artifactsConfig[$item] === false) {
-                continue;
-            }
-
-            $artifactId = $item;
-
-            // Case A: art.php exists (Ugarit ADA Standard)
-            $artFile = $artifactDir . DIRECTORY_SEPARATOR . 'art.php';
-            if (file_exists($artFile)) {
-                $art = require $artFile;
-                if (is_object($art)) {
-                    $artifactId = $art->id ?? $item;
-                    if (isset($artifactsConfig[$artifactId]) && $artifactsConfig[$artifactId] === false) {
-                        continue;
-                    }
-                    if (isset($art->providers) && is_array($art->providers)) {
-                        $providersToRegister = array_merge($providersToRegister, $art->providers);
-                    }
-                }
-            }
-
-            // Case B: composer.json exists
-            $composerFile = $artifactDir . DIRECTORY_SEPARATOR . 'composer.json';
-            if (file_exists($composerFile)) {
-                $content = json_decode((string) file_get_contents($composerFile), true);
-                $ugaritProviders = $content['extra']['ugarit']['providers'] ?? [];
-                if (is_array($ugaritProviders)) {
-                    $providersToRegister = array_merge($providersToRegister, $ugaritProviders);
-                }
-            }
-
-            $resources->addArtifact((string) $artifactId, $artifactDir);
+        foreach ($resolvedArtifacts as $artifactId => $entry) {
+            $resources->addArtifact((string) $artifactId, $entry['dir']);
+            $providersToRegister = array_merge($providersToRegister, $entry['providers']);
         }
 
         // The resources come first, so the artifacts' providers read their merged configuration

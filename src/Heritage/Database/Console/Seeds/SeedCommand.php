@@ -203,65 +203,78 @@ class SeedCommand extends Command
             return [];
         }
 
-        $artifactsPath = $config
-            ? (string) $config->get('artifacts.path', $this->ugarit->basePath('artifacts'))
-            : $this->ugarit->basePath('artifacts');
+        $roots = method_exists($this->ugarit, 'artifactSearchRoots')
+            ? $this->ugarit->artifactSearchRoots()
+            : [];
 
-        if (! is_dir($artifactsPath)) {
+        if ($roots === []) {
+            $artifactsPath = $config
+                ? (string) $config->get('artifacts.path', $this->ugarit->basePath('artifacts'))
+                : $this->ugarit->basePath('artifacts');
+            if (is_dir($artifactsPath)) {
+                $roots[] = ['path' => $artifactsPath, 'source' => 'monorepo'];
+            }
+        }
+
+        if ($roots === []) {
             return [];
         }
 
         $toggles = $config ? (array) $config->get('artifacts.artifacts', []) : [];
         $manifests = [];
 
-        // Scan each artifact directory for its art.php manifest and collect enabled artifacts.
-        $entries = scandir($artifactsPath) ?: [];
-        sort($entries);
+        // Scan vendor and local artifact roots in order so local monorepo artifacts override vendor entries.
+        foreach ($roots as $rootInfo) {
+            $entries = scandir($rootInfo['path']) ?: [];
+            sort($entries);
 
-        foreach ($entries as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-
-            $dir = $artifactsPath.DIRECTORY_SEPARATOR.$entry;
-
-            if (! is_dir($dir)) {
-                continue;
-            }
-
-            $manifestPath = $dir.DIRECTORY_SEPARATOR.'art.php';
-
-            if (! is_file($manifestPath)) {
-                continue;
-            }
-
-            $manifest = require $manifestPath;
-
-            if (! $manifest instanceof Artifact) {
-                continue;
-            }
-
-            $slug = $manifest->id ?: $entry;
-
-            // Respect explicit artifact disable flags in config/artifacts.php.
-            if (array_key_exists($slug, $toggles) && $toggles[$slug] === false) {
-                continue;
-            }
-
-            if (array_key_exists($entry, $toggles) && $toggles[$entry] === false) {
-                continue;
-            }
-
-            // Extract dependency artifact slugs from capability requirements (e.g. "i18n.languages" -> "i18n").
-            $dependencies = [];
-            foreach ($manifest->requires as $requirement) {
-                $depSlug = Str::before((string) $requirement, '.');
-                if ($depSlug !== '' && $depSlug !== $slug) {
-                    $dependencies[] = $depSlug;
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..' || str_starts_with($entry, '.')) {
+                    continue;
                 }
-            }
 
-            $manifests[$slug] = array_values(array_unique($dependencies));
+                $dir = $rootInfo['path'].DIRECTORY_SEPARATOR.$entry;
+
+                if (! is_dir($dir)) {
+                    continue;
+                }
+
+                $manifestPath = $dir.DIRECTORY_SEPARATOR.'art.php';
+
+                if (! is_file($manifestPath)) {
+                    continue;
+                }
+
+                $manifest = require $manifestPath;
+
+                if (! $manifest instanceof Artifact) {
+                    continue;
+                }
+
+                $slug = $manifest->id ?: $entry;
+
+                // Respect explicit artifact disable flags in config/artifacts.php.
+                if (array_key_exists($slug, $toggles) && $toggles[$slug] === false) {
+                    unset($manifests[$slug]);
+                    continue;
+                }
+
+                if (array_key_exists($entry, $toggles) && $toggles[$entry] === false) {
+                    unset($manifests[$slug]);
+                    continue;
+                }
+
+                // Extract dependency artifact slugs from capability requirements (e.g. "i18n.languages" -> "i18n").
+                $dependencies = [];
+                foreach ($manifest->requires as $requirement) {
+                    $depSlug = Str::before((string) $requirement, '.');
+                    if ($depSlug !== '' && $depSlug !== $slug) {
+                        $dependencies[] = $depSlug;
+                    }
+                }
+
+                $manifests[$slug] = array_values(array_unique($dependencies));
+            }
         }
 
         // Topologically sort artifact slugs using depth-first traversal with cycle protection.
