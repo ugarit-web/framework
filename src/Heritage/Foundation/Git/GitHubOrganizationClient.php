@@ -1,0 +1,329 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Heritage\Foundation\Git;
+
+use RuntimeException;
+
+/**
+ * Class GitHubOrganizationClient
+ *
+ * Lightweight HTTP client for interacting with the GitHub REST API v3 and Packagist API
+ * during Scribe Git and Artifact synchronization workflows. Supports token verification,
+ * organization membership checks, automated repository provisioning, remote tag inspection,
+ * and Packagist package synchronization.
+ */
+class GitHubOrganizationClient
+{
+    /**
+     * Base URL for the GitHub REST API.
+     *
+     * @var string
+     */
+    protected string $apiBaseUrl;
+
+    /**
+     * Optional custom HTTP transport callback for unit testing without network calls.
+     *
+     * Signature: fn(string $method, string $url, array $headers, ?string $body): array{status: int, body: string, headers: array<string, string>}
+     *
+     * @var callable|null
+     */
+    protected $transport;
+
+    /**
+     * Create a new GitHub organization API client instance.
+     *
+     * @param  string  $apiBaseUrl  GitHub REST API root URL.
+     * @param  callable|null  $transport  Optional HTTP transport override for testing.
+     */
+    public function __construct(string $apiBaseUrl = 'https://api.github.com', ?callable $transport = null)
+    {
+        $this->apiBaseUrl = rtrim($apiBaseUrl, '/');
+        $this->transport = $transport;
+    }
+
+    /**
+     * Verify a GitHub Personal Access Token and return the authenticated user profile.
+     *
+     * @param  string  $token  GitHub Personal Access Token.
+     * @return array{login: string, name: string, scopes: string}
+     *
+     * @throws \RuntimeException When authentication fails.
+     */
+    public function verifyToken(string $token): array
+    {
+        $response = $this->request('GET', "{$this->apiBaseUrl}/user", $this->githubHeaders($token));
+
+        if ($response['status'] !== 200) {
+            throw new RuntimeException(
+                sprintf('GitHub token verification failed with HTTP %d: %s', $response['status'], $this->extractMessage($response['body']))
+            );
+        }
+
+        $data = (array) json_decode($response['body'], true);
+
+        return [
+            'login' => (string) ($data['login'] ?? ''),
+            'name' => (string) ($data['name'] ?? ($data['login'] ?? '')),
+            'scopes' => (string) ($response['headers']['x-oauth-scopes'] ?? ''),
+        ];
+    }
+
+    /**
+     * Verify that the target organization (or personal owner namespace) exists and is accessible.
+     *
+     * @param  string  $organization  Target GitHub organization or owner slug.
+     * @param  string  $token  GitHub Personal Access Token.
+     * @return array{login: string, type: string}
+     *
+     * @throws \RuntimeException When the organization or owner namespace cannot be accessed.
+     */
+    public function verifyOrganization(string $organization, string $token): array
+    {
+        $orgSlug = rawurlencode(trim($organization));
+        $orgResponse = $this->request('GET', "{$this->apiBaseUrl}/orgs/{$orgSlug}", $this->githubHeaders($token));
+
+        if ($orgResponse['status'] === 200) {
+            $data = (array) json_decode($orgResponse['body'], true);
+
+            return [
+                'login' => (string) ($data['login'] ?? $organization),
+                'type' => 'Organization',
+            ];
+        }
+
+        // Fall back to checking a personal GitHub user account when the owner slug is a user.
+        $userResponse = $this->request('GET', "{$this->apiBaseUrl}/users/{$orgSlug}", $this->githubHeaders($token));
+
+        if ($userResponse['status'] === 200) {
+            $data = (array) json_decode($userResponse['body'], true);
+
+            return [
+                'login' => (string) ($data['login'] ?? $organization),
+                'type' => (string) ($data['type'] ?? 'User'),
+            ];
+        }
+
+        throw new RuntimeException(
+            sprintf('Unable to access GitHub organization or owner [%s] (HTTP %d).', $organization, $orgResponse['status'])
+        );
+    }
+
+    /**
+     * Check whether a repository exists under the given organization or owner.
+     *
+     * @param  string  $owner  Organization or user login.
+     * @param  string  $repo  Repository name.
+     * @param  string  $token  GitHub Personal Access Token.
+     * @return array<string, mixed>|null Repository metadata array if found, or null if 404.
+     */
+    public function getRepository(string $owner, string $repo, string $token): ?array
+    {
+        $url = sprintf('%s/repos/%s/%s', $this->apiBaseUrl, rawurlencode($owner), rawurlencode($repo));
+        $response = $this->request('GET', $url, $this->githubHeaders($token));
+
+        if ($response['status'] === 200) {
+            return (array) json_decode($response['body'], true);
+        }
+
+        if ($response['status'] === 404) {
+            return null;
+        }
+
+        throw new RuntimeException(
+            sprintf('Failed to inspect GitHub repository [%s/%s] (HTTP %d): %s', $owner, $repo, $response['status'], $this->extractMessage($response['body']))
+        );
+    }
+
+    /**
+     * Ensure that a repository exists on the target organization (or personal account), creating it if absent.
+     *
+     * @param  string  $owner  Target organization or user login.
+     * @param  string  $repo  Repository name.
+     * @param  string  $token  GitHub Personal Access Token.
+     * @param  string  $authenticatedUser  Login of the authenticated token owner.
+     * @param  string  $description  Human-readable repository description.
+     * @param  bool  $private  Whether a newly created repository should be private.
+     * @return array{created: bool, clone_url: string, html_url: string, private: bool}
+     */
+    public function ensureRepository(
+        string $owner,
+        string $repo,
+        string $token,
+        string $authenticatedUser,
+        string $description = '',
+        bool $private = true
+    ): array {
+        $existing = $this->getRepository($owner, $repo, $token);
+
+        if ($existing !== null) {
+            return [
+                'created' => false,
+                'clone_url' => (string) ($existing['clone_url'] ?? "https://github.com/{$owner}/{$repo}.git"),
+                'html_url' => (string) ($existing['html_url'] ?? "https://github.com/{$owner}/{$repo}"),
+                'private' => (bool) ($existing['private'] ?? $private),
+            ];
+        }
+
+        // Provision under /user/repos if owner matches authenticated user, otherwise /orgs/{org}/repos.
+        $endpoint = strcasecmp($owner, $authenticatedUser) === 0
+            ? "{$this->apiBaseUrl}/user/repos"
+            : sprintf('%s/orgs/%s/repos', $this->apiBaseUrl, rawurlencode($owner));
+
+        $payload = json_encode([
+            'name' => $repo,
+            'description' => $description,
+            'private' => $private,
+            'auto_init' => false,
+        ], JSON_UNESCAPED_SLASHES);
+
+        $response = $this->request('POST', $endpoint, $this->githubHeaders($token), (string) $payload);
+
+        if (! in_array($response['status'], [200, 201], true)) {
+            throw new RuntimeException(
+                sprintf('Failed to create GitHub repository [%s/%s] (HTTP %d): %s', $owner, $repo, $response['status'], $this->extractMessage($response['body']))
+            );
+        }
+
+        $created = (array) json_decode($response['body'], true);
+
+        return [
+            'created' => true,
+            'clone_url' => (string) ($created['clone_url'] ?? "https://github.com/{$owner}/{$repo}.git"),
+            'html_url' => (string) ($created['html_url'] ?? "https://github.com/{$owner}/{$repo}"),
+            'private' => (bool) ($created['private'] ?? $private),
+        ];
+    }
+
+    /**
+     * Trigger Packagist package creation or metadata synchronization for a public repository.
+     *
+     * @param  string  $repositoryUrl  Public GitHub repository URL (e.g. https://github.com/ugarit-artifacts/i18n).
+     * @param  string  $username  Packagist username.
+     * @param  string  $apiToken  Packagist API token.
+     * @return array{action: string, status: string}
+     */
+    public function syncPackagist(string $repositoryUrl, string $username, string $apiToken): array
+    {
+        $headers = [
+            'Content-Type: application/json',
+            'Accept: application/json',
+            'User-Agent: Ugarit-Scribe-CLI/1.0',
+        ];
+        $body = (string) json_encode(['repository' => ['url' => $repositoryUrl]], JSON_UNESCAPED_SLASHES);
+        $query = http_build_query(['username' => $username, 'apiToken' => $apiToken]);
+
+        // Attempt update-package first; if not yet registered on Packagist, fall back to create-package.
+        $updateResponse = $this->request('POST', "https://packagist.org/api/update-package?{$query}", $headers, $body);
+
+        if ($updateResponse['status'] >= 200 && $updateResponse['status'] < 300) {
+            return ['action' => 'updated', 'status' => 'success'];
+        }
+
+        $createResponse = $this->request('POST', "https://packagist.org/api/create-package?{$query}", $headers, $body);
+
+        if ($createResponse['status'] >= 200 && $createResponse['status'] < 300) {
+            return ['action' => 'created', 'status' => 'success'];
+        }
+
+        throw new RuntimeException(
+            sprintf('Packagist sync failed for [%s] (HTTP %d): %s', $repositoryUrl, $createResponse['status'], $this->extractMessage($createResponse['body']))
+        );
+    }
+
+    /**
+     * Build standard GitHub REST API v3 request headers.
+     *
+     * @param  string  $token
+     * @return array<int, string>
+     */
+    protected function githubHeaders(string $token): array
+    {
+        return [
+            "Authorization: Bearer {$token}",
+            'Accept: application/vnd.github+json',
+            'X-GitHub-Api-Version: 2022-11-28',
+            'Content-Type: application/json',
+            'User-Agent: Ugarit-Scribe-CLI/1.0',
+        ];
+    }
+
+    /**
+     * Execute an HTTP request using cURL (or injected test transport).
+     *
+     * @param  string  $method
+     * @param  string  $url
+     * @param  array<int, string>  $headers
+     * @param  string|null  $body
+     * @return array{status: int, body: string, headers: array<string, string>}
+     */
+    protected function request(string $method, string $url, array $headers = [], ?string $body = null): array
+    {
+        if ($this->transport !== null) {
+            return ($this->transport)($method, $url, $headers, $body);
+        }
+
+        $ch = curl_init($url);
+        if ($ch === false) {
+            throw new RuntimeException("Unable to initialize cURL request to [{$url}].");
+        }
+
+        $responseHeaders = [];
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 30,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_HEADERFUNCTION => static function ($curl, string $headerLine) use (&$responseHeaders): int {
+                $len = strlen($headerLine);
+                $parts = explode(':', $headerLine, 2);
+                if (count($parts) === 2) {
+                    $responseHeaders[strtolower(trim($parts[0]))] = trim($parts[1]);
+                }
+
+                return $len;
+            },
+        ]);
+
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        }
+
+        $rawBody = curl_exec($ch);
+
+        if ($rawBody === false) {
+            $err = curl_error($ch);
+            curl_close($ch);
+            throw new RuntimeException("HTTP request to [{$url}] failed: {$err}");
+        }
+
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        return [
+            'status' => $status,
+            'body' => (string) $rawBody,
+            'headers' => $responseHeaders,
+        ];
+    }
+
+    /**
+     * Extract a readable error message from a JSON API response body.
+     *
+     * @param  string  $body
+     * @return string
+     */
+    protected function extractMessage(string $body): string
+    {
+        $decoded = json_decode($body, true);
+
+        if (is_array($decoded) && isset($decoded['message'])) {
+            return (string) $decoded['message'];
+        }
+
+        return trim($body) !== '' ? trim($body) : 'Unknown API error';
+    }
+}
