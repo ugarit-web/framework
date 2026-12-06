@@ -1,0 +1,279 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Heritage\Foundation\Console;
+
+use Heritage\Console\Command;
+use Heritage\Foundation\Git\ArtifactSubtreeManager;
+use Heritage\Foundation\Git\GitCredentialStore;
+use Heritage\Foundation\Git\GitHubOrganizationClient;
+use Symfony\Component\Console\Attribute\AsCommand;
+
+use function Ugarit\Prompts\confirm;
+use function Ugarit\Prompts\password;
+use function Ugarit\Prompts\select;
+use function Ugarit\Prompts\text;
+
+/**
+ * Class GitAuthCommand
+ *
+ * Interactive and scriptable Scribe command that authenticates a developer or pipeline
+ * against a GitHub organization, verifies token scopes and organization access live via
+ * the GitHub REST API, stores the secret token securely outside Git (`~/.ugarit/git-credentials.json`
+ * or `.gitignore`-protected `.env`), and updates non-secret organization metadata in `config/artifacts.php`.
+ */
+#[AsCommand(name: 'git:auth')]
+class GitAuthCommand extends Command
+{
+    /**
+     * The name and signature of the console command.
+     *
+     * @var string
+     */
+    protected $signature = 'git:auth
+                    {--username= : GitHub username associated with the organization token}
+                    {--org= : Primary GitHub organization slug for the main project}
+                    {--artifacts-org= : GitHub organization slug for standalone artifact repositories (defaults to --org)}
+                    {--prefix= : Optional repository name prefix for artifacts (e.g. artifact-)}
+                    {--visibility= : Default repository visibility for newly published artifacts (private or public)}
+                    {--token= : GitHub Personal Access Token or Fine-Grained Organization Token}
+                    {--packagist-user= : Optional Packagist username for public artifact sync}
+                    {--packagist-token= : Optional Packagist API token for public artifact sync}
+                    {--store=global : Where to store secret credentials (global or env)}
+                    {--skip-verify : Skip live GitHub REST API verification}';
+
+    /**
+     * The console command description.
+     *
+     * @var string
+     */
+    protected $description = 'Configure GitHub organization credentials and monorepo artifact Git settings';
+
+    /**
+     * Execute the console command.
+     *
+     * @param  \Heritage\Foundation\Git\GitCredentialStore  $credentialStore
+     * @param  \Heritage\Foundation\Git\GitHubOrganizationClient  $github
+     * @param  \Heritage\Foundation\Git\ArtifactSubtreeManager  $subtree
+     * @return int
+     */
+    public function handle(
+        GitCredentialStore $credentialStore,
+        GitHubOrganizationClient $github,
+        ArtifactSubtreeManager $subtree
+    ): int {
+        $basePath = $this->ugarit->basePath();
+        $detectedOrg = $subtree->detectOriginOrganization($basePath)
+            ?: (string) config('artifacts.git.organization', '');
+        $existingCreds = $credentialStore->resolveCredentials($detectedOrg ?: null);
+
+        // 1. Collect GitHub username.
+        $username = (string) ($this->option('username') ?: '');
+        if ($username === '') {
+            $defaultUser = $existingCreds['username'] ?? '';
+            $username = $this->input->isInteractive()
+                ? text(
+                    label: 'GitHub Username',
+                    placeholder: 'e.g. muathrabuouda',
+                    default: $defaultUser,
+                    required: true
+                )
+                : $defaultUser;
+        }
+
+        // 2. Collect primary organization slug.
+        $organization = (string) ($this->option('org') ?: '');
+        if ($organization === '') {
+            $defaultOrg = $detectedOrg !== '' ? $detectedOrg : ($existingCreds['organization'] ?? $username);
+            $organization = $this->input->isInteractive()
+                ? text(
+                    label: 'GitHub Organization Slug (Main Project)',
+                    placeholder: 'e.g. ugarit-web or your-company-org',
+                    default: $defaultOrg,
+                    required: true
+                )
+                : $defaultOrg;
+        }
+
+        // 3. Collect target organization slug for standalone artifact repositories.
+        $artifactsOrg = (string) ($this->option('artifacts-org') ?: '');
+        if ($artifactsOrg === '') {
+            $configuredArtifactsOrg = (string) config('artifacts.git.artifacts_organization', '');
+            if ($this->input->isInteractive()) {
+                $sameOrg = confirm(
+                    label: "Publish standalone artifact repositories under the same organization [{$organization}]?",
+                    default: $configuredArtifactsOrg === '' || $configuredArtifactsOrg === $organization
+                );
+                $artifactsOrg = $sameOrg
+                    ? $organization
+                    : text(
+                        label: 'GitHub Organization Slug for Artifacts',
+                        placeholder: 'e.g. ugarit-artifacts',
+                        default: $configuredArtifactsOrg ?: "{$organization}-artifacts",
+                        required: true
+                    );
+            } else {
+                $artifactsOrg = $configuredArtifactsOrg !== '' ? $configuredArtifactsOrg : $organization;
+            }
+        }
+
+        // 4. Collect optional repository prefix and visibility.
+        $repoPrefix = $this->option('prefix');
+        if ($repoPrefix === null) {
+            $defaultPrefix = (string) config('artifacts.git.repo_prefix', '');
+            $repoPrefix = $this->input->isInteractive()
+                ? text(
+                    label: 'Optional Artifact Repository Prefix (leave blank for none)',
+                    placeholder: 'e.g. artifact-',
+                    default: $defaultPrefix
+                )
+                : $defaultPrefix;
+        }
+
+        $visibility = (string) ($this->option('visibility') ?: '');
+        if (! in_array($visibility, ['private', 'public'], true)) {
+            $defaultVis = (string) config('artifacts.git.visibility', 'private');
+            $visibility = $this->input->isInteractive()
+                ? (string) select(
+                    label: 'Default visibility for newly created artifact repositories',
+                    options: [
+                        'private' => 'Private (Enterprise / Internal Organization)',
+                        'public' => 'Public (Open-Source / Packagist)',
+                    ],
+                    default: in_array($defaultVis, ['private', 'public'], true) ? $defaultVis : 'private'
+                )
+                : (in_array($defaultVis, ['private', 'public'], true) ? $defaultVis : 'private');
+        }
+
+        // 5. Collect Personal Access Token securely.
+        $token = (string) ($this->option('token') ?: '');
+        if ($token === '') {
+            if ($this->input->isInteractive()) {
+                $token = password(
+                    label: "GitHub Token for [{$organization}] (repo & org access)",
+                    required: ($existingCreds['token'] ?? '') === ''
+                );
+            }
+            if ($token === '' && ($existingCreds['token'] ?? '') !== '') {
+                $token = $existingCreds['token'];
+            }
+        }
+
+        if ($username === '' || $organization === '' || $token === '') {
+            $this->components->error('GitHub username, organization, and token are required.');
+
+            return self::FAILURE;
+        }
+
+        // 6. Verify token and organization access live against GitHub REST API unless skipped.
+        if (! $this->option('skip-verify')) {
+            try {
+                $profile = $github->verifyToken($token);
+                $orgInfo = $github->verifyOrganization($organization, $token);
+
+                if ($artifactsOrg !== $organization) {
+                    $github->verifyOrganization($artifactsOrg, $token);
+                }
+
+                $this->components->info(
+                    sprintf('Verified GitHub identity [%s] with access to %s [%s].', $profile['login'], $orgInfo['type'], $orgInfo['login'])
+                );
+            } catch (\Throwable $e) {
+                $this->components->error($e->getMessage());
+
+                return self::FAILURE;
+            }
+        }
+
+        // 7. Persist secret credentials outside version control.
+        $packagistUser = (string) ($this->option('packagist-user') ?: ($existingCreds['packagist_username'] ?? ''));
+        $packagistToken = (string) ($this->option('packagist-token') ?: ($existingCreds['packagist_token'] ?? ''));
+        $storeMode = strtolower((string) $this->option('store'));
+
+        if ($storeMode === 'env') {
+            $envVars = [
+                'UGARIT_GIT_USERNAME' => $username,
+                'UGARIT_GIT_ORG' => $organization,
+                'UGARIT_GIT_ARTIFACTS_ORG' => $artifactsOrg,
+                'UGARIT_GIT_TOKEN' => $token,
+            ];
+            if ($packagistUser !== '') {
+                $envVars['PACKAGIST_USERNAME'] = $packagistUser;
+            }
+            if ($packagistToken !== '') {
+                $envVars['PACKAGIST_API_TOKEN'] = $packagistToken;
+            }
+            $credentialStore->writeProjectEnv($basePath, $envVars);
+            $this->components->twoColumnDetail('Credential Storage', '.env (protected by .gitignore)');
+        } else {
+            $extra = ['artifacts_organization' => $artifactsOrg];
+            if ($packagistUser !== '') {
+                $extra['packagist_username'] = $packagistUser;
+            }
+            if ($packagistToken !== '') {
+                $extra['packagist_token'] = $packagistToken;
+            }
+            $savedPath = $credentialStore->saveGlobalCredentials($organization, $username, $token, $extra);
+
+            if ($artifactsOrg !== $organization) {
+                $credentialStore->saveGlobalCredentials($artifactsOrg, $username, $token, $extra);
+            }
+
+            $this->components->twoColumnDetail('Credential Storage', $savedPath);
+        }
+
+        // 8. Synchronize non-secret Git organization metadata in config/artifacts.php if present.
+        $this->updateArtifactsConfig($basePath, $organization, $artifactsOrg, (string) $repoPrefix, $visibility);
+
+        $this->components->twoColumnDetail('Main Organization', $organization);
+        $this->components->twoColumnDetail('Artifacts Organization', $artifactsOrg);
+        $this->components->twoColumnDetail('Repository Prefix', $repoPrefix !== '' ? (string) $repoPrefix : '(none)');
+        $this->components->twoColumnDetail('Default Visibility', $visibility);
+        $this->newLine();
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Update non-secret Git metadata keys inside config/artifacts.php when the file exists.
+     *
+     * @param  string  $basePath
+     * @param  string  $organization
+     * @param  string  $artifactsOrg
+     * @param  string  $repoPrefix
+     * @param  string  $visibility
+     * @return void
+     */
+    protected function updateArtifactsConfig(
+        string $basePath,
+        string $organization,
+        string $artifactsOrg,
+        string $repoPrefix,
+        string $visibility
+    ): void {
+        $configFile = rtrim($basePath, '/\\').DIRECTORY_SEPARATOR.'config'.DIRECTORY_SEPARATOR.'artifacts.php';
+
+        if (! is_file($configFile)) {
+            return;
+        }
+
+        $contents = (string) file_get_contents($configFile);
+
+        // Update existing git keys if the 'git' block already exists in config/artifacts.php.
+        if (str_contains($contents, "'git' =>")) {
+            $replacements = [
+                "/('organization'\s*=>\s*env\('UGARIT_GIT_ORG',\s*)'[^']*'\)/" => "$1'{$organization}')",
+                "/('artifacts_organization'\s*=>\s*env\('UGARIT_GIT_ARTIFACTS_ORG',\s*)'[^']*'\)/" => "$1'{$artifactsOrg}')",
+                "/('repo_prefix'\s*=>\s*env\('UGARIT_GIT_REPO_PREFIX',\s*)'[^']*'\)/" => "$1'{$repoPrefix}')",
+                "/('visibility'\s*=>\s*env\('UGARIT_GIT_VISIBILITY',\s*)'[^']*'\)/" => "$1'{$visibility}')",
+            ];
+
+            foreach ($replacements as $pattern => $replacement) {
+                $contents = (string) preg_replace($pattern, $replacement, $contents);
+            }
+
+            file_put_contents($configFile, $contents);
+        }
+    }
+}

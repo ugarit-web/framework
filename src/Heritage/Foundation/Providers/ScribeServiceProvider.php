@@ -34,6 +34,9 @@ use Heritage\Foundation\Console\AboutCommand;
 use Heritage\Foundation\Console\ApiInstallCommand;
 use Heritage\Foundation\Console\ArtifactListCommand;
 use Heritage\Foundation\Console\ArtifactMakeCommand;
+use Heritage\Foundation\Console\ArtifactPublishCommand;
+use Heritage\Foundation\Console\ArtifactPullCommand;
+use Heritage\Foundation\Console\ArtifactStatusCommand;
 use Heritage\Foundation\Console\BroadcastingInstallCommand;
 use Heritage\Foundation\Console\CastMakeCommand;
 use Heritage\Foundation\Console\ChannelListCommand;
@@ -63,6 +66,8 @@ use Heritage\Foundation\Console\EventGenerateCommand;
 use Heritage\Foundation\Console\EventListCommand;
 use Heritage\Foundation\Console\EventMakeCommand;
 use Heritage\Foundation\Console\ExceptionMakeCommand;
+use Heritage\Foundation\Console\GitAuthCommand;
+use Heritage\Foundation\Console\GitInitCommand;
 use Heritage\Foundation\Console\FeatureMakeCommand;
 use Heritage\Foundation\Console\FieldMakeCommand;
 use Heritage\Foundation\Console\InterfaceMakeCommand;
@@ -215,6 +220,9 @@ class ScribeServiceProvider extends ServiceProvider implements DeferrableProvide
         'ApiInstall' => ApiInstallCommand::class,
         'ArtifactList' => ArtifactListCommand::class,
         'ArtifactMake' => ArtifactMakeCommand::class,
+        'ArtifactPublish' => ArtifactPublishCommand::class,
+        'ArtifactPull' => ArtifactPullCommand::class,
+        'ArtifactStatus' => ArtifactStatusCommand::class,
         'BroadcastingInstall' => BroadcastingInstallCommand::class,
         'CacheTable' => CacheTableCommand::class,
         'CapabilitiesMake' => CapabilitiesMakeCommand::class,
@@ -238,6 +246,8 @@ class ScribeServiceProvider extends ServiceProvider implements DeferrableProvide
         'FactoryMake' => FactoryMakeCommand::class,
         'FeatureMake' => FeatureMakeCommand::class,
         'FieldMake' => FieldMakeCommand::class,
+        'GitAuth' => GitAuthCommand::class,
+        'GitInit' => GitInitCommand::class,
         'InterfaceMake' => InterfaceMakeCommand::class,
         'JobMake' => JobMakeCommand::class,
         'JobMiddlewareMake' => JobMiddlewareMakeCommand::class,
