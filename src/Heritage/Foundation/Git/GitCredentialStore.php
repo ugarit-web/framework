@@ -236,7 +236,9 @@ class GitCredentialStore
             return ['organizations' => []];
         }
 
-        $decoded = json_decode((string) file_get_contents($path), true);
+        // Strip optional UTF-8 BOM written by Windows editors or PowerShell 5.1 Set-Content.
+        $raw = ltrim((string) file_get_contents($path), "\xEF\xBB\xBF");
+        $decoded = json_decode($raw, true);
 
         return is_array($decoded) ? $decoded : ['organizations' => []];
     }
