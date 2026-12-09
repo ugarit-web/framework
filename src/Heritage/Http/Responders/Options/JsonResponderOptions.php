@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Heritage\Http\Responders\Options;
 
-use Heritage\Responses\Outcome;
+use Heritage\Outcomes\Outcome;
 
 /**
  * Class JsonResponderOptions

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Heritage\Contracts\Responders;
 
 use Heritage\Http\Responders\Options\ResponderOptions;
-use Heritage\Responses\Outcome;
+use Heritage\Outcomes\Outcome;
 
 /**
  * Interface ResponderContract

@@ -9,7 +9,7 @@ use Heritage\Contracts\Support\Arrayable;
 use Heritage\Http\Resources\Json\JsonResource;
 use Heritage\Http\Resources\Json\ResourceCollection;
 use Heritage\Http\Responders\Options\ResponderOptions;
-use Heritage\Responses\Outcome;
+use Heritage\Outcomes\Outcome;
 use InvalidArgumentException;
 
 /**

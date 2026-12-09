@@ -8,7 +8,7 @@ use Heritage\Http\Resources\Json\JsonResource;
 use Heritage\Http\Responders\Options\ResponderOptions;
 use Heritage\Http\Responders\Options\ViewResponderOptions;
 use Heritage\Http\Response;
-use Heritage\Responses\Outcome;
+use Heritage\Outcomes\Outcome;
 use InvalidArgumentException;
 
 /**

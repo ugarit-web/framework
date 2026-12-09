@@ -24,8 +24,10 @@ use JsonSerializable;
  * - Translation placeholders (e.g. ['name' => 'Muath'])
  * - Dynamic values injected into messages or titles
  * - Per-response overrides without mutating the Result itself
+ *
+ * @deprecated Use {@see \Heritage\Outcomes\Outcome} instead; scheduled for removal in v2.00.00.
  */
-abstract readonly class Response extends Outcome
+abstract readonly class Response extends \Heritage\Outcomes\Outcome
 {
     /**
      * Constructor

@@ -7,7 +7,7 @@ namespace Heritage\Http\Responders;
 use Heritage\Http\RedirectResponse;
 use Heritage\Http\Responders\Options\RedirectBackResponderOptions;
 use Heritage\Http\Responders\Options\ResponderOptions;
-use Heritage\Responses\Outcome;
+use Heritage\Outcomes\Outcome;
 use InvalidArgumentException;
 
 /**

@@ -7,7 +7,7 @@ namespace Heritage\Http\Responders;
 use Heritage\Http\JsonResponse;
 use Heritage\Http\Responders\Options\JsonResponderOptions;
 use Heritage\Http\Responders\Options\ResponderOptions;
-use Heritage\Responses\Outcome;
+use Heritage\Outcomes\Outcome;
 use InvalidArgumentException;
 
 /**

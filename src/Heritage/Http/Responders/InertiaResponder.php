@@ -6,7 +6,7 @@ namespace Heritage\Http\Responders;
 
 use Heritage\Http\Responders\Options\InertiaResponderOptions;
 use Heritage\Http\Responders\Options\ResponderOptions;
-use Heritage\Responses\Outcome;
+use Heritage\Outcomes\Outcome;
 use Inertia\Inertia;
 use InvalidArgumentException;
 use LogicException;
