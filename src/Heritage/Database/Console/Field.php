@@ -35,11 +35,28 @@ final readonly class Field
     ];
 
     /**
-     * The modifiers a field accepts.
+     * The modifiers a field accepts (in addition to `default=<value>`).
      *
      * @var array<int, string>
      */
     public const MODIFIERS = ['nullable', 'unique', 'index', 'translatable', 'type'];
+
+    /**
+     * Boolean column names that semantically default to true (active/enabled states);
+     * all other non-nullable boolean columns (such as is_read, is_archived) default to false.
+     *
+     * @var array<int, string>
+     */
+    protected const POSITIVE_BOOLEAN_COLUMNS = [
+        'active',
+        'is_active',
+        'enabled',
+        'is_enabled',
+        'visible',
+        'is_visible',
+        'published',
+        'is_published',
+    ];
 
     /**
      * Create a field.
@@ -47,11 +64,13 @@ final readonly class Field
      * @param  string  $name  The column name.
      * @param  string  $type  A key of TYPES.
      * @param  array<int, string>  $modifiers  Values of MODIFIERS.
+     * @param  string|null  $default  Optional explicit default value parsed from `default=<value>`.
      */
     public function __construct(
         public string $name,
         public string $type,
         public array $modifiers = [],
+        public ?string $default = null,
     ) {}
 
     /**
@@ -97,17 +116,29 @@ final readonly class Field
             throw new InvalidArgumentException("Unknown type [{$type}] for field [{$name}]; use ".implode(', ', array_keys(static::TYPES)).'.');
         }
 
+        $modifiers = [];
+        $default = null;
+
         foreach ($parts as $modifier) {
-            if (! in_array($modifier, static::MODIFIERS, true)) {
-                throw new InvalidArgumentException("Unknown modifier [{$modifier}] for field [{$name}]; use ".implode(', ', static::MODIFIERS).'.');
+            // Support explicit default values via `default=<value>` (e.g. `is_read:boolean:default=false`).
+            if (str_starts_with($modifier, 'default=')) {
+                $default = substr($modifier, strlen('default='));
+
+                continue;
             }
+
+            if (! in_array($modifier, static::MODIFIERS, true)) {
+                throw new InvalidArgumentException("Unknown modifier [{$modifier}] for field [{$name}]; use ".implode(', ', static::MODIFIERS).' or default=<value>.');
+            }
+
+            $modifiers[] = $modifier;
         }
 
-        if ($type === 'foreignId' && in_array('translatable', $parts, true)) {
+        if ($type === 'foreignId' && in_array('translatable', $modifiers, true)) {
             throw new InvalidArgumentException("The foreign key [{$name}] cannot be translatable.");
         }
 
-        return new static($name, $type, array_values(array_unique($parts)));
+        return new static($name, $type, array_values(array_unique($modifiers)), $default);
     }
 
     /**
@@ -117,7 +148,13 @@ final readonly class Field
      */
     public function definition(): string
     {
-        return implode(':', [$this->name, $this->type, ...$this->modifiers]);
+        $parts = [$this->name, $this->type, ...$this->modifiers];
+
+        if ($this->default !== null) {
+            $parts[] = "default={$this->default}";
+        }
+
+        return implode(':', $parts);
     }
 
     /**
@@ -318,8 +355,15 @@ final readonly class Field
         return match (true) {
             $column === 'slug' => '$this->faker->unique()->slug()',
             str_contains($column, 'email') => '$this->faker->unique()->safeEmail()',
-            in_array($column, ['description', 'body', 'content', 'notes'], true) => '$this->faker->paragraph()',
-            in_array($cast, ['bool', 'boolean'], true) => 'true',
+            in_array($column, ['message', 'description', 'body', 'content', 'notes', 'comment', 'bio', 'summary', 'excerpt', 'details'], true) => '$this->faker->paragraph()',
+            in_array($column, ['title', 'subject', 'headline'], true) => '$this->faker->sentence(4)',
+            in_array($column, ['name', 'full_name'], true) => '$this->faker->name()',
+            $column === 'first_name' => '$this->faker->firstName()',
+            $column === 'last_name' => '$this->faker->lastName()',
+            in_array($column, ['phone', 'mobile', 'telephone'], true) => '$this->faker->phoneNumber()',
+            in_array($column, ['url', 'website', 'link'], true) => '$this->faker->url()',
+            $column === 'address' => '$this->faker->address()',
+            in_array($cast, ['bool', 'boolean'], true) => in_array($column, static::POSITIVE_BOOLEAN_COLUMNS, true) ? 'true' : 'false',
             in_array($cast, ['int', 'integer'], true) => '$this->faker->numberBetween(1, 100)',
             in_array($cast, ['decimal', 'float', 'double', 'real'], true) => '$this->faker->randomFloat(2, 1, 1000)',
             in_array($cast, ['array', 'json', 'object', 'collection'], true) => '[]',
@@ -347,7 +391,7 @@ final readonly class Field
         return match (true) {
             $column === 'slug' => var_export(Str::kebab($model)."-{$number}", true),
             str_contains($column, 'email') => var_export(Str::kebab($model)."{$number}@example.com", true),
-            in_array($cast, ['bool', 'boolean'], true) => 'true',
+            in_array($cast, ['bool', 'boolean'], true) => in_array($column, static::POSITIVE_BOOLEAN_COLUMNS, true) ? 'true' : 'false',
             in_array($cast, ['int', 'integer'], true) => (string) $number,
             in_array($cast, ['decimal', 'float', 'double', 'real'], true) => ($number * 10).'.0',
             in_array($cast, ['array', 'json', 'object', 'collection'], true) => '[]',
@@ -457,6 +501,25 @@ final readonly class Field
     }
 
     /**
+     * Format the field's explicit default value as a valid PHP literal for Blueprint::default().
+     *
+     * @param  string  $value  Raw string value parsed from `default=<value>`.
+     * @return string          PHP literal expression (e.g. "false", "0", "'pending'").
+     */
+    protected function formatDefaultLiteral(string $value): string
+    {
+        if ($this->type === 'boolean') {
+            return in_array(strtolower($value), ['true', '1', 'yes'], true) ? 'true' : 'false';
+        }
+
+        if (in_array($this->type, ['integer', 'bigInteger', 'decimal', 'float'], true) && is_numeric($value)) {
+            return $value;
+        }
+
+        return var_export($value, true);
+    }
+
+    /**
      * The Blueprint statement creating the column, without indentation.
      *
      * @return string e.g. "$table->foreignId('branch_id')->constrained();"
@@ -469,6 +532,14 @@ final readonly class Field
             if ($this->has($modifier)) {
                 $column .= "->{$modifier}()";
             }
+        }
+
+        // Apply explicit default=... when specified, or sensible boolean defaults for non-nullable flags.
+        if ($this->default !== null) {
+            $column .= '->default('.$this->formatDefaultLiteral($this->default).')';
+        } elseif ($this->type === 'boolean' && ! $this->has('nullable')) {
+            $defaultBool = in_array($this->name, static::POSITIVE_BOOLEAN_COLUMNS, true) ? 'true' : 'false';
+            $column .= "->default({$defaultBool})";
         }
 
         if ($this->type === 'foreignId') {
