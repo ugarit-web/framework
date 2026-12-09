@@ -634,13 +634,21 @@ abstract class GeneratorCommand extends Command implements PromptsForMissingInpu
     }
 
     /**
-     * Get the first view directory path from the application configuration.
+     * Get the first view directory path from the application configuration,
+     * or the target modular artifact's resources/views directory when --artifact is set.
      *
-     * @param  string  $path
-     * @return string
+     * @param  string  $path  Relative view path inside the views directory.
+     * @return string  Absolute filesystem path to the destination view.
      */
     protected function viewPath($path = '')
     {
+        // Route view generation into the target modular artifact when --artifact is provided.
+        if ($artifact = $this->getArtifactOption()) {
+            $views = $this->ugarit->basePath("artifacts/{$artifact}/resources/views");
+
+            return $views.($path ? DIRECTORY_SEPARATOR.$path : $path);
+        }
+
         $views = $this->ugarit['config']['view.paths'][0] ?? resource_path('views');
 
         return $views.($path ? DIRECTORY_SEPARATOR.$path : $path);

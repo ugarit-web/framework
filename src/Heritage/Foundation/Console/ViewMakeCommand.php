@@ -198,7 +198,12 @@ class ViewMakeCommand extends GeneratorCommand
             ->map(fn ($part) => (new Stringable($part))->ucfirst())
             ->implode('');
 
-        return 'Tests\\Feature\\View\\'.$namespacedName;
+        // Prefix the test namespace with the StudlyCase artifact name when --artifact is provided.
+        $artifactPrefix = ($artifact = $this->getArtifactOption())
+            ? Str::studly($artifact).'\\'
+            : '';
+
+        return 'Tests\\Feature\\View\\'.$artifactPrefix.$namespacedName;
     }
 
     /**
@@ -216,16 +221,23 @@ class ViewMakeCommand extends GeneratorCommand
     }
 
     /**
-     * Get the view name for the test.
+     * Get the view name for the test, prefixed with the artifact namespace when --artifact is set.
      *
      * @return string
      */
     protected function testViewName()
     {
-        return (new Stringable($this->getNameInput()))
+        $view = (new Stringable($this->getNameInput()))
             ->replace('/', '.')
             ->lower()
             ->value();
+
+        // Prefix with "{artifact}::" to match ArtifactResourcesServiceProvider::loadViewsFrom().
+        if ($artifact = $this->getArtifactOption()) {
+            return strtolower($artifact).'::'.$view;
+        }
+
+        return $view;
     }
 
     /**
