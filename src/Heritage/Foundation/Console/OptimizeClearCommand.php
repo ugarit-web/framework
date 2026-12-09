@@ -59,6 +59,7 @@ class OptimizeClearCommand extends Command
     public function getOptimizeClearTasks()
     {
         return [
+            'artifacts' => 'artifact:clear',
             'config' => 'config:clear',
             'cache' => 'cache:clear',
             'compiled' => 'clear-compiled',

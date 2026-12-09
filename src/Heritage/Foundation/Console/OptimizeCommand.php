@@ -59,6 +59,7 @@ class OptimizeCommand extends Command
     protected function getOptimizeTasks()
     {
         return [
+            'artifacts' => 'artifact:cache',
             'config' => 'config:cache',
             'events' => 'event:cache',
             'routes' => 'route:cache',

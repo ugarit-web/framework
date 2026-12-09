@@ -32,6 +32,8 @@ use Heritage\Database\Console\TableCommand as DatabaseTableCommand;
 use Heritage\Database\Console\WipeCommand;
 use Heritage\Foundation\Console\AboutCommand;
 use Heritage\Foundation\Console\ApiInstallCommand;
+use Heritage\Foundation\Console\ArtifactCacheCommand;
+use Heritage\Foundation\Console\ArtifactClearCommand;
 use Heritage\Foundation\Console\ArtifactListCommand;
 use Heritage\Foundation\Console\ArtifactMakeCommand;
 use Heritage\Foundation\Console\ArtifactPublishCommand;
@@ -147,6 +149,8 @@ class ScribeServiceProvider extends ServiceProvider implements DeferrableProvide
      */
     protected $commands = [
         'About' => AboutCommand::class,
+        'ArtifactCache' => ArtifactCacheCommand::class,
+        'ArtifactClear' => ArtifactClearCommand::class,
         'CacheClear' => CacheClearCommand::class,
         'CacheForget' => CacheForgetCommand::class,
         'ClearCompiled' => ClearCompiledCommand::class,
