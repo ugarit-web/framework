@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Heritage\Foundation\Console;
 
 use Heritage\Console\Command;
+use Heritage\Foundation\Console\Concerns\EditsSource;
+use Heritage\Foundation\Console\Ui\Stacks\VueStack;
 use Heritage\Support\Str;
 use Symfony\Component\Console\Attribute\AsCommand;
 
@@ -49,6 +51,8 @@ use function Ugarit\Prompts\text;
 #[AsCommand(name: 'make:artifact')]
 class ArtifactMakeCommand extends Command
 {
+    use EditsSource;
+
     /**
      * The name and signature of the console command.
      *
@@ -59,6 +63,7 @@ class ArtifactMakeCommand extends Command
                     {--description= : A short human-readable description of the artifact}
                     {--minimal : Only scaffold the core files (art.php, composer.json, ServiceProvider) without subdirectories nor summary}
                     {--panel : Also create its panel on the frontend (layout, navigation, sidebar item, summary page)}
+                    {--no-register : Skip automatic registration in composer.json and config/artifacts.php}
                     {--force : Overwrite the artifact even if it already exists}';
 
     /**
@@ -154,6 +159,16 @@ class ArtifactMakeCommand extends Command
      * @var bool
      */
     protected bool $panel = false;
+
+    /**
+     * Registration status report for composer.json and config/artifacts.php.
+     *
+     * @var array{composer: bool, config: bool}
+     */
+    protected array $registered = [
+        'composer' => false,
+        'config' => false,
+    ];
 
     /**
      * The directories created inside src/ when NOT using --minimal.
@@ -286,6 +301,13 @@ class ArtifactMakeCommand extends Command
         $this->writeComposerJson($artifactPath, $name, $studly, $description);
         $this->writeServiceProvider($artifactPath, $name, $studly);
 
+        // --- Step 6.5: Automatically register the artifact in composer.json & config/artifacts.php ---
+        if (! $this->option('no-register')) {
+            $this->registered['composer'] = $this->registerInApplicationComposer($name, $studly);
+            $this->registered['config'] = $this->registerInArtifactsConfig($name);
+            $this->refreshArtifactManifest();
+        }
+
         // --- Step 7: The artifact summary: its capability and route, then optionally its panel ---
         if (! $this->option('minimal')) {
             $this->call('make:summary', ['artifact' => $name, '--force' => (bool) $this->option('force')]);
@@ -304,7 +326,145 @@ class ArtifactMakeCommand extends Command
     }
 
     /**
-     * Whether the artifact's panel is created too: --panel, else asked when interactive.
+     * Determine whether the application has a supported SPA frontend stack installed
+     * (such as Vue / Inertia) so panel prompts and hints are only shown when applicable.
+     *
+     * @return bool
+     */
+    protected function hasSupportedFrontendStack(): bool
+    {
+        if (config('ui.stack')) {
+            return true;
+        }
+
+        $packagePath = $this->ugarit->basePath('package.json');
+
+        if (! is_file($packagePath)) {
+            return false;
+        }
+
+        $json = json_decode((string) file_get_contents($packagePath), true);
+
+        if (! is_array($json)) {
+            return false;
+        }
+
+        $dependencies = [...($json['dependencies'] ?? []), ...($json['devDependencies'] ?? [])];
+
+        return (new VueStack)->detects($dependencies);
+    }
+
+    /**
+     * Register the artifact's PSR-4 autoload namespaces in the root application's composer.json.
+     *
+     * Adds the main src/, database/factories/, and database/seeders/ mappings idempotently
+     * so classes inside the new artifact are autoloaded cleanly without manual JSON edits.
+     *
+     * @param  string  $name    Artifact slug name (e.g. "contact").
+     * @param  string  $studly  StudlyCase artifact name (e.g. "Contact").
+     * @return bool             True when composer.json was updated or already contained the entries.
+     */
+    protected function registerInApplicationComposer(string $name, string $studly): bool
+    {
+        $composerPath = $this->ugarit->basePath('composer.json');
+
+        if (! is_file($composerPath)) {
+            return false;
+        }
+
+        $composer = json_decode((string) file_get_contents($composerPath), true);
+
+        if (! is_array($composer)) {
+            return false;
+        }
+
+        $psr4 = $composer['autoload']['psr-4'] ?? [];
+        $entries = [
+            "Ugarit\\Artifacts\\{$studly}\\" => "artifacts/{$name}/src/",
+            "Ugarit\\Artifacts\\{$studly}\\Database\\Factories\\" => "artifacts/{$name}/database/factories/",
+            "Ugarit\\Artifacts\\{$studly}\\Database\\Seeders\\" => "artifacts/{$name}/database/seeders/",
+        ];
+
+        $changed = false;
+
+        foreach ($entries as $namespace => $path) {
+            if (! array_key_exists($namespace, $psr4)) {
+                $psr4[$namespace] = $path;
+                $changed = true;
+            }
+        }
+
+        if ($changed) {
+            ksort($psr4);
+            $composer['autoload']['psr-4'] = $psr4;
+
+            file_put_contents(
+                $composerPath,
+                json_encode($composer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n"
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * Enable the artifact in the application's config/artifacts.php registry idempotently.
+     *
+     * @param  string  $name  Artifact slug name (e.g. "contact").
+     * @return bool           True when config/artifacts.php was updated or already contained the entry.
+     */
+    protected function registerInArtifactsConfig(string $name): bool
+    {
+        $configPath = $this->ugarit->configPath('artifacts.php');
+
+        if (! is_file($configPath)) {
+            return false;
+        }
+
+        $source = (string) file_get_contents($configPath);
+        $opening = "/'artifacts'\\s*=>\\s*\\[/";
+        $existing = $this->listContent($source, $opening);
+
+        if ($existing === null) {
+            return false;
+        }
+
+        // Skip editing if the artifact key is already declared in config/artifacts.php.
+        if (preg_match("/['\"]".preg_quote($name, '/')."['\"]\\s*=>/", $existing)) {
+            return true;
+        }
+
+        $edited = $this->addToList($source, $opening, "'{$name}' => true");
+
+        if ($edited === null || $edited === $source) {
+            return false;
+        }
+
+        file_put_contents($configPath, $edited);
+
+        return true;
+    }
+
+    /**
+     * Clear or rebuild the cached artifact manifest so the newly scaffolded artifact
+     * is immediately discovered on the next command or request.
+     *
+     * @return void
+     */
+    protected function refreshArtifactManifest(): void
+    {
+        if (method_exists($this->ugarit, 'getCachedArtifactsPath')) {
+            $cached = $this->ugarit->getCachedArtifactsPath();
+
+            if (is_file($cached)) {
+                @unlink($cached);
+            }
+        }
+    }
+
+    /**
+     * Whether the artifact's panel is created too: --panel, else asked when interactive
+     * and a supported frontend panel stack is installed in package.json.
      *
      * @return bool
      */
@@ -312,6 +472,10 @@ class ArtifactMakeCommand extends Command
     {
         if ($this->option('panel')) {
             return true;
+        }
+
+        if (! $this->hasSupportedFrontendStack()) {
+            return false;
         }
 
         return $this->input->isInteractive()
@@ -548,17 +712,48 @@ class ArtifactMakeCommand extends Command
             }
         }
 
+        // Show automatic application registration status when performed
+        if ($this->registered['composer'] || $this->registered['config']) {
+            $this->newLine();
+            if ($this->registered['composer']) {
+                $this->components->twoColumnDetail(
+                    '<fg=green>composer.json</>',
+                    'PSR-4 autoload namespaces registered'
+                );
+            }
+            if ($this->registered['config']) {
+                $this->components->twoColumnDetail(
+                    '<fg=green>config/artifacts.php</>',
+                    "'{$name}' => true enabled"
+                );
+            }
+        }
+
         $this->newLine();
 
-        // Display next-step hints for the developer
+        // Display stack-aware next-step hints for the developer
         $this->components->warn('Next steps:');
-        $this->line("  1. Register the artifact in your application's <fg=cyan>composer.json</> path repositories.");
-        $this->line("  2. Run <fg=cyan>composer require ugarit-artifacts/{$name}:@dev</> to load it.");
-        $this->line("  3. Start adding models: <fg=cyan>php scribe make:model Product --artifact={$name}</>");
-        $this->line("  4. Once its \$fillable is set, generate its slice: <fg=cyan>php scribe make:capabilities Product --artifact={$name}</>");
+        $step = 1;
+
+        if ($this->registered['composer']) {
+            $this->line("  {$step}. Refresh Composer's autoloader when ready: <fg=cyan>composer dump-autoload</>");
+            $step++;
+        } else {
+            $this->line("  {$step}. Register the artifact in your application's <fg=cyan>composer.json</> autoload.psr-4 and <fg=cyan>config/artifacts.php</>.");
+            $step++;
+        }
+
+        $this->line("  {$step}. Start adding models: <fg=cyan>php scribe make:model Product --artifact={$name}</>");
+        $step++;
+        $this->line("  {$step}. Once its \$fillable is set, generate its slice: <fg=cyan>php scribe make:capabilities Product --artifact={$name}</>");
+        $step++;
 
         if (! $this->option('minimal') && ! $this->panel) {
-            $this->line("  5. Its summary capability is ready; create its panel and summary page with: <fg=cyan>php scribe make:panel {$name}</>");
+            if ($this->hasSupportedFrontendStack()) {
+                $this->line("  {$step}. Its summary capability is ready; create its panel and summary page with: <fg=cyan>php scribe make:panel {$name}</>");
+            } else {
+                $this->line("  {$step}. Create Blade views for this artifact with: <fg=cyan>php scribe make:view index --artifact={$name}</>");
+            }
         }
         $this->newLine();
     }

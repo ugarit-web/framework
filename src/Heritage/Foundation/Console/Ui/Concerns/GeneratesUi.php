@@ -86,8 +86,13 @@ trait GeneratesUi
 
         if ($stack === null) {
             $given = $this->option('stack') ?: config('ui.stack');
-            $this->components->error(($given ? "The stack [{$given}] is not supported" : 'No supported frontend stack was found in package.json')
-                .'; the supported stacks are: '.implode(', ', array_keys(static::$stacks)).' (choose one with --stack).');
+            $supported = implode(', ', array_keys(static::$stacks));
+
+            $message = $given
+                ? "The stack [{$given}] is not supported; the supported panel stacks are: {$supported} (choose one with --stack)."
+                : "No supported SPA panel stack ({$supported}) was found in package.json. Panel generation requires a Vue/Inertia starter kit; for Blade projects, use `php scribe make:view <name> --artifact=<artifact>` instead.";
+
+            $this->components->error($message);
         }
 
         return $stack;
