@@ -38,15 +38,28 @@ class ArtifactResourcesServiceProvider extends ServiceProvider
     protected array $artifacts = [];
 
     /**
+     * Optional pre-resolved resource metadata from ArtifactManifest, keyed by artifact id,
+     * eliminating repeated glob(), is_dir(), and is_file() syscalls on every boot.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    protected array $manifestEntries = [];
+
+    /**
      * Add an artifact whose resources are loaded.
      *
-     * @param  string  $id  The artifact id, also the namespace of its translations and views.
-     * @param  string  $path  The absolute root path of the artifact.
+     * @param  string  $id                     The artifact id, also the namespace of its translations and views.
+     * @param  string  $path                   The absolute root path of the artifact.
+     * @param  array<string, mixed>|null  $manifest  Optional pre-resolved resource paths from ArtifactManifest.
      * @return $this
      */
-    public function addArtifact(string $id, string $path): static
+    public function addArtifact(string $id, string $path, ?array $manifest = null): static
     {
         $this->artifacts[$id] = rtrim($path, '/\\');
+
+        if ($manifest !== null) {
+            $this->manifestEntries[$id] = $manifest;
+        }
 
         return $this;
     }
@@ -68,8 +81,11 @@ class ArtifactResourcesServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        foreach ($this->artifacts as $path) {
-            foreach (glob($path.'/config/*.php') ?: [] as $file) {
+        foreach ($this->artifacts as $id => $path) {
+            $configs = $this->manifestEntries[$id]['configs']
+                ?? (glob($path.'/config/*.php') ?: []);
+
+            foreach ($configs as $file) {
                 $this->mergeConfigFrom($file, pathinfo($file, PATHINFO_FILENAME));
             }
         }
@@ -84,28 +100,54 @@ class ArtifactResourcesServiceProvider extends ServiceProvider
     public function boot(): void
     {
         foreach ($this->artifacts as $id => $path) {
-            if ($this->app->runningInConsole() && ($configs = glob($path.'/config/*.php') ?: []) !== []) {
-                $this->publishes(
-                    array_combine($configs, array_map(fn (string $file) => $this->app->configPath(basename($file)), $configs)),
-                    "{$id}-config"
-                );
+            $entry = $this->manifestEntries[$id] ?? null;
+
+            if ($this->app->runningInConsole()) {
+                $configs = $entry !== null
+                    ? ($entry['configs'] ?? [])
+                    : (glob($path.'/config/*.php') ?: []);
+
+                if ($configs !== []) {
+                    $this->publishes(
+                        array_combine($configs, array_map(fn (string $file) => $this->app->configPath(basename($file)), $configs)),
+                        "{$id}-config"
+                    );
+                }
             }
 
-            if (is_dir($migrations = $path.'/database/migrations')) {
+            $migrations = $entry !== null
+                ? ($entry['migrations'] ?? null)
+                : (is_dir($dir = $path.'/database/migrations') ? $dir : null);
+
+            if ($migrations !== null) {
                 $this->loadMigrationsFrom($migrations);
             }
 
-            if (is_dir($lang = $path.'/lang')) {
+            $lang = $entry !== null
+                ? ($entry['lang'] ?? null)
+                : (is_dir($dir = $path.'/lang') ? $dir : null);
+
+            if ($lang !== null) {
                 $this->loadTranslationsFrom($lang, $id);
             }
 
-            if (is_dir($views = $path.'/resources/views')) {
+            $views = $entry !== null
+                ? ($entry['views'] ?? null)
+                : (is_dir($dir = $path.'/resources/views') ? $dir : null);
+
+            if ($views !== null) {
                 $this->loadViewsFrom($views, $id);
             }
 
-            foreach (static::ROUTE_FILES as $routes) {
-                if (is_file($file = $path.'/'.$routes)) {
+            if ($entry !== null) {
+                foreach ($entry['routes'] ?? [] as $file) {
                     $this->loadRoutesFrom($file);
+                }
+            } else {
+                foreach (static::ROUTE_FILES as $routes) {
+                    if (is_file($file = $path.'/'.$routes)) {
+                        $this->loadRoutesFrom($file);
+                    }
                 }
             }
         }

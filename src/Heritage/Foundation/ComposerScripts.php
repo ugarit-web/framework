@@ -112,5 +112,9 @@ class ComposerScripts
         if (is_file($packagesPath = $ugarit->getCachedPackagesPath())) {
             @unlink($packagesPath);
         }
+
+        if (is_file($artifactsPath = $ugarit->getCachedArtifactsPath())) {
+            @unlink($artifactsPath);
+        }
     }
 }

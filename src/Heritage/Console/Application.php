@@ -247,6 +247,14 @@ class Application extends SymfonyApplication implements ApplicationContract
     }
 
     /**
+     * In-process cache mapping command class names to their #[AsCommand] name string
+     * (or false when absent), avoiding repeated ReflectionClass work across test runs.
+     *
+     * @var array<class-string, string|false>
+     */
+    protected static array $resolvedCommandNames = [];
+
+    /**
      * Add a command, resolving through the application.
      *
      * @param  \Heritage\Console\Command|string  $command
@@ -254,7 +262,27 @@ class Application extends SymfonyApplication implements ApplicationContract
      */
     public function resolve($command)
     {
-        if (is_subclass_of($command, SymfonyCommand::class)) {
+        if (is_string($command)) {
+            if (! array_key_exists($command, static::$resolvedCommandNames)) {
+                $commandName = false;
+
+                if (is_subclass_of($command, SymfonyCommand::class)) {
+                    $attribute = (new ReflectionClass($command))->getAttributes(AsCommand::class);
+                    $resolved = ! empty($attribute) ? $attribute[0]->newInstance()->name : null;
+                    $commandName = ! is_null($resolved) ? $resolved : false;
+                }
+
+                static::$resolvedCommandNames[$command] = $commandName;
+            }
+
+            if (static::$resolvedCommandNames[$command] !== false) {
+                foreach (explode('|', static::$resolvedCommandNames[$command]) as $name) {
+                    $this->commandMap[$name] = $command;
+                }
+
+                return null;
+            }
+        } elseif (is_subclass_of($command, SymfonyCommand::class)) {
             $attribute = (new ReflectionClass($command))->getAttributes(AsCommand::class);
 
             $commandName = ! empty($attribute) ? $attribute[0]->newInstance()->name : null;

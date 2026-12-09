@@ -297,6 +297,10 @@ class Application extends Container implements ApplicationContract, CachesConfig
         $this->singleton(PackageManifest::class, fn () => new PackageManifest(
             new Filesystem, $this->basePath(), $this->getCachedPackagesPath()
         ));
+
+        $this->singleton(ArtifactManifest::class, fn () => new ArtifactManifest(
+            new Filesystem, $this, $this->getCachedArtifactsPath()
+        ));
     }
 
     /**
@@ -969,29 +973,32 @@ class Application extends Container implements ApplicationContract, CachesConfig
     }
 
     /**
+     * Track registered local artifact fallback autoloader paths so the closure is
+     * registered at most once per PHP process (preventing closure accumulation across tests).
+     *
+     * @var array<string, bool>
+     */
+    protected static array $registeredArtifactAutoloadPaths = [];
+
+    /**
      * Discover and register modular artifacts located across vendor artifact packages and
-     * the local monorepo artifacts directory: their resources (configuration, migrations,
-     * translations, views, routes) are loaded by convention through ArtifactResourcesServiceProvider,
-     * then their own providers registered. Local monorepo artifacts override vendor packages
-     * sharing the same artifact ID.
+     * the local monorepo artifacts directory using the cached ArtifactManifest: their resources
+     * (configuration, migrations, translations, views, routes) are loaded by convention through
+     * ArtifactResourcesServiceProvider, then their own providers registered.
      *
      * @param  array<string>  $registered
      * @return void
      */
     protected function discoverAndRegisterArtifacts(array &$registered): void
     {
-        $searchRoots = $this->artifactSearchRoots();
-
-        if ($searchRoots === []) {
-            return;
-        }
-
-        $artifactsPath = $this->make('config')->get('artifacts.path', $this->basePath('artifacts'));
+        $artifactsPath = (string) $this->make('config')->get('artifacts.path', $this->basePath('artifacts'));
         $artifactsConfig = (array) $this->make('config')->get('artifacts.artifacts', []);
 
-        // Autoloader fallback for modular artifacts located in local artifacts/
-        if (is_dir($artifactsPath)) {
-            spl_autoload_register(function (string $class) use ($artifactsPath): void {
+        // Register the local artifacts/ fallback autoloader once per process per path.
+        if (is_dir($artifactsPath) && ! isset(static::$registeredArtifactAutoloadPaths[$artifactsPath])) {
+            static::$registeredArtifactAutoloadPaths[$artifactsPath] = true;
+
+            spl_autoload_register(static function (string $class) use ($artifactsPath): void {
                 if (! str_starts_with($class, 'Ugarit\\Artifacts\\')) {
                     return;
                 }
@@ -1018,78 +1025,22 @@ class Application extends Container implements ApplicationContract, CachesConfig
             });
         }
 
-        // Collect resolved artifacts keyed by ID so local monorepo entries override vendor entries.
-        $resolvedArtifacts = [];
+        // Load discovered artifacts and pre-resolved resource paths from ArtifactManifest cache.
+        $resolvedArtifacts = $this->make(ArtifactManifest::class)->artifacts($artifactsConfig);
 
-        foreach ($searchRoots as $rootInfo) {
-            $rootDir = $rootInfo['path'];
-            $items = scandir($rootDir);
-            if ($items === false) {
-                continue;
-            }
-
-            foreach ($items as $item) {
-                if ($item === '.' || $item === '..' || str_starts_with($item, '.')) {
-                    continue;
-                }
-
-                $artifactDir = $rootDir.DIRECTORY_SEPARATOR.$item;
-                if (! is_dir($artifactDir)) {
-                    continue;
-                }
-
-                $artFile = $artifactDir.DIRECTORY_SEPARATOR.'art.php';
-                $composerFile = $artifactDir.DIRECTORY_SEPARATOR.'composer.json';
-
-                // In vendor roots, ignore packages that do not declare an art.php manifest.
-                if ($rootInfo['source'] === 'vendor' && ! file_exists($artFile)) {
-                    continue;
-                }
-
-                if (isset($artifactsConfig[$item]) && $artifactsConfig[$item] === false) {
-                    continue;
-                }
-
-                $artifactId = $item;
-                $artifactProviders = [];
-
-                if (file_exists($artFile)) {
-                    $art = require $artFile;
-                    if (is_object($art)) {
-                        $artifactId = (string) ($art->id ?? $item);
-                        if (isset($artifactsConfig[$artifactId]) && $artifactsConfig[$artifactId] === false) {
-                            continue;
-                        }
-                        if (isset($art->providers) && is_array($art->providers)) {
-                            $artifactProviders = array_merge($artifactProviders, $art->providers);
-                        }
-                    }
-                }
-
-                if (file_exists($composerFile)) {
-                    $content = json_decode((string) file_get_contents($composerFile), true);
-                    $ugaritProviders = $content['extra']['ugarit']['providers'] ?? [];
-                    if (is_array($ugaritProviders)) {
-                        $artifactProviders = array_merge($artifactProviders, $ugaritProviders);
-                    }
-                }
-
-                $resolvedArtifacts[(string) $artifactId] = [
-                    'dir' => $artifactDir,
-                    'providers' => array_values(array_unique($artifactProviders)),
-                ];
-            }
+        if ($resolvedArtifacts === []) {
+            return;
         }
 
         $resources = new ArtifactResourcesServiceProvider($this);
         $providersToRegister = [];
 
         foreach ($resolvedArtifacts as $artifactId => $entry) {
-            $resources->addArtifact((string) $artifactId, $entry['dir']);
+            $resources->addArtifact((string) $artifactId, $entry['dir'], $entry);
             $providersToRegister = array_merge($providersToRegister, $entry['providers']);
         }
 
-        // The resources come first, so the artifacts' providers read their merged configuration
+        // The resources come first, so the artifacts' providers read their merged configuration.
         $this->register($resources);
 
         foreach ($providersToRegister as $provider) {
@@ -1520,6 +1471,16 @@ class Application extends Container implements ApplicationContract, CachesConfig
     public function getCachedPackagesPath()
     {
         return $this->normalizeCachePath('APP_PACKAGES_CACHE', 'cache/packages.php');
+    }
+
+    /**
+     * Get the path to the cached artifacts.php manifest file.
+     *
+     * @return string
+     */
+    public function getCachedArtifactsPath()
+    {
+        return $this->normalizeCachePath('APP_ARTIFACTS_CACHE', 'cache/artifacts.php');
     }
 
     /**
