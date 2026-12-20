@@ -116,6 +116,15 @@ use Heritage\Foundation\Console\VendorPublishCommand;
 use Heritage\Foundation\Console\ViewCacheCommand;
 use Heritage\Foundation\Console\ViewClearCommand;
 use Heritage\Foundation\Console\ViewMakeCommand;
+use Heritage\Foundation\Console\WorkspaceDiffCommand;
+use Heritage\Foundation\Console\WorkspaceDoctorCommand;
+use Heritage\Foundation\Console\WorkspaceInitCommand;
+use Heritage\Foundation\Console\WorkspacePackagistCommand;
+use Heritage\Foundation\Console\WorkspacePullCommand;
+use Heritage\Foundation\Console\WorkspacePushCommand;
+use Heritage\Foundation\Console\WorkspaceStatusCommand;
+use Heritage\Foundation\Console\WorkspaceTagCommand;
+use Heritage\Foundation\Console\WorkspaceValidateCommand;
 use Heritage\Foundation\DevCommands;
 use Heritage\Notifications\Console\NotificationTableCommand;
 use Heritage\Queue\Console\BatchesTableCommand;
@@ -287,6 +296,15 @@ class ScribeServiceProvider extends ServiceProvider implements DeferrableProvide
         'TraitMake' => TraitMakeCommand::class,
         'VendorPublish' => VendorPublishCommand::class,
         'ViewMake' => ViewMakeCommand::class,
+        'WorkspaceDiff' => WorkspaceDiffCommand::class,
+        'WorkspaceDoctor' => WorkspaceDoctorCommand::class,
+        'WorkspaceInit' => WorkspaceInitCommand::class,
+        'WorkspacePackagist' => WorkspacePackagistCommand::class,
+        'WorkspacePull' => WorkspacePullCommand::class,
+        'WorkspacePush' => WorkspacePushCommand::class,
+        'WorkspaceStatus' => WorkspaceStatusCommand::class,
+        'WorkspaceTag' => WorkspaceTagCommand::class,
+        'WorkspaceValidate' => WorkspaceValidateCommand::class,
 
         // Frontend (panel) generators, apart from the backend ones above
         'PanelMake' => PanelMakeCommand::class,
