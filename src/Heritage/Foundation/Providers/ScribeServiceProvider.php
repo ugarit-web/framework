@@ -112,7 +112,12 @@ use Heritage\Foundation\Console\Ui\PagesMakeCommand;
 use Heritage\Foundation\Console\Ui\PanelMakeCommand;
 use Heritage\Foundation\Console\Ui\SummaryPageMakeCommand;
 use Heritage\Foundation\Console\UpCommand;
+use Heritage\Foundation\Console\VendorDiffCommand;
+use Heritage\Foundation\Console\VendorPackagistCommand;
 use Heritage\Foundation\Console\VendorPublishCommand;
+use Heritage\Foundation\Console\VendorPushCommand;
+use Heritage\Foundation\Console\VendorStatusCommand;
+use Heritage\Foundation\Console\VendorTagCommand;
 use Heritage\Foundation\Console\ViewCacheCommand;
 use Heritage\Foundation\Console\ViewClearCommand;
 use Heritage\Foundation\Console\ViewMakeCommand;
@@ -294,7 +299,12 @@ class ScribeServiceProvider extends ServiceProvider implements DeferrableProvide
         'StubPublish' => StubPublishCommand::class,
         'TestMake' => TestMakeCommand::class,
         'TraitMake' => TraitMakeCommand::class,
+        'VendorDiff' => VendorDiffCommand::class,
+        'VendorPackagist' => VendorPackagistCommand::class,
         'VendorPublish' => VendorPublishCommand::class,
+        'VendorPush' => VendorPushCommand::class,
+        'VendorStatus' => VendorStatusCommand::class,
+        'VendorTag' => VendorTagCommand::class,
         'ViewMake' => ViewMakeCommand::class,
         'WorkspaceDiff' => WorkspaceDiffCommand::class,
         'WorkspaceDoctor' => WorkspaceDoctorCommand::class,
