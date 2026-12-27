@@ -32,6 +32,9 @@ use Heritage\Database\Console\TableCommand as DatabaseTableCommand;
 use Heritage\Database\Console\WipeCommand;
 use Heritage\Foundation\Console\AboutCommand;
 use Heritage\Foundation\Console\ApiInstallCommand;
+use Heritage\Foundation\Console\AppBrandCommand;
+use Heritage\Foundation\Console\AppImageCommand;
+use Heritage\Foundation\Console\AppNameCommand;
 use Heritage\Foundation\Console\ArtifactCacheCommand;
 use Heritage\Foundation\Console\ArtifactClearCommand;
 use Heritage\Foundation\Console\ArtifactListCommand;
@@ -236,6 +239,9 @@ class ScribeServiceProvider extends ServiceProvider implements DeferrableProvide
      */
     protected $devCommands = [
         'ApiInstall' => ApiInstallCommand::class,
+        'AppBrand' => AppBrandCommand::class,
+        'AppImage' => AppImageCommand::class,
+        'AppName' => AppNameCommand::class,
         'ArtifactList' => ArtifactListCommand::class,
         'ArtifactMake' => ArtifactMakeCommand::class,
         'ArtifactPublish' => ArtifactPublishCommand::class,
