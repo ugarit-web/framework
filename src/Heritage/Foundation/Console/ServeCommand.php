@@ -147,6 +147,8 @@ class ServeCommand extends Command
             ? filemtime($environmentFile)
             : Carbon::now()->addDays(30)->getTimestamp();
 
+        $this->ensureAvailablePort();
+
         $process = $this->startProcess($hasEnvironment);
 
         while ($process->isRunning()) {
@@ -282,6 +284,60 @@ class ServeCommand extends Command
             $hostParts[0],
             $hostParts[1] ?? null,
         ];
+    }
+
+    /**
+     * Advance the port offset when the configured port is already accepting connections.
+     *
+     * On Windows, PHP's built-in server sets SO_REUSEADDR, allowing multiple processes
+     * to bind to the same host and port silently without returning a non-zero exit code.
+     *
+     * @return void
+     */
+    protected function ensureAvailablePort(): void
+    {
+        if (! windows_os() || ! $this->canTryAnotherPort()) {
+            return;
+        }
+
+        while ($this->isPortInUse($this->host(), (int) $this->port()) && $this->canTryAnotherPort()) {
+            $occupiedPort = $this->port();
+            $this->portOffset += 1;
+
+            $this->components->warn("Port [{$occupiedPort}] is already in use. Trying port [{$this->port()}]...");
+        }
+    }
+
+    /**
+     * Determine whether the given host and port are already accepting TCP connections.
+     *
+     * @param  string  $host
+     * @param  int  $port
+     * @return bool
+     */
+    protected function isPortInUse(string $host, int $port): bool
+    {
+        // Wildcard bind addresses cannot be probed directly on Windows; map them to loopback.
+        $probeHost = match ($host) {
+            '0.0.0.0' => '127.0.0.1',
+            '[::]', '::' => '::1',
+            default => trim($host, '[]'),
+        };
+
+        // Format IPv6 literals with brackets as required by fsockopen().
+        if (str_contains($probeHost, ':')) {
+            $probeHost = "[{$probeHost}]";
+        }
+
+        $connection = @fsockopen($probeHost, $port, $errno, $errstr, 0.2);
+
+        if ($connection === false) {
+            return false;
+        }
+
+        fclose($connection);
+
+        return true;
     }
 
     /**

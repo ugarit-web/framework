@@ -1,0 +1,96 @@
+import type { ReactNode } from 'react';
+import { [[ Artifact ]]Layout } from '@artifact/[[ artifact ]]/layouts';
+import {
+    DestroyDialog,
+    UpdateDialog,
+} from '@artifact/[[ artifact ]]/pages/[[ model ]]/partials';
+import type { [[ Model ]] } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
+import HeadingSmall from '@/components/heading-small';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useLocale } from '@/hooks/use-locale';
+import { show as artifact } from '@/routes/[[ artifact ]]/artifact';
+import { index, show } from '@/routes/[[ model ]]';
+import type { BreadcrumbItem } from '@/types';
+
+const isTranslatable = [[ isTranslatable ]];
+
+interface Props {
+    data: [[ Model ]];
+    children: ReactNode;
+    translationsContent?: ReactNode;
+}
+
+/**
+ * [[ Model ]] detail page shell matching Vue's `pages/Layout.vue.stub`:
+ * breadcrumbs, tinted header with HeadingSmall and Update/Destroy actions, and section Tabs.
+ */
+export default function [[ Model ]]Layout({
+    data,
+    children,
+    translationsContent,
+}: Props) {
+    const { t, dir } = useLocale();
+    const record = (data ?? {}) as Record<string, unknown>;
+    const entityLabel = String(
+        record.name ?? record.title ?? record.code ?? record.id ?? '',
+    );
+    const modelSingular = t('[[ lang ]].singular');
+    const id = Number(record.id ?? 0);
+    const destroyHref = id ? show(id).url : undefined;
+
+    const breadcrumbItems: BreadcrumbItem[] = [
+        { title: t('[[ artifact ]]::artifact.name'), href: artifact().url },
+        { title: t('[[ lang ]].plural_definite'), href: index().url },
+        { title: entityLabel, href: '#' },
+    ];
+
+    return (
+        <[[ Artifact ]]Layout breadcrumbs={breadcrumbItems}>
+            {/* Header with the record actions */}
+            <div className="flex items-center justify-between gap-4 bg-primary/3 p-4 ring-1 ring-primary/5">
+                <HeadingSmall
+                    title={t('presentation.show.title', {
+                        model_singular: modelSingular,
+                        entity: entityLabel,
+                    })}
+                    description={t('presentation.show.description', {
+                        model_singular: modelSingular,
+                        entity: entityLabel,
+                    })}
+                />
+
+                <div className="flex items-center gap-4">
+                    <UpdateDialog record={record} asIcon={false} />
+                    {destroyHref && (
+                        <DestroyDialog href={destroyHref} asIcon={false} />
+                    )}
+                </div>
+            </div>
+
+            {/* Section Tabs */}
+            <Tabs
+                dir={dir}
+                defaultValue="summary"
+                className="flex min-h-0 flex-1 flex-col gap-4"
+            >
+                <TabsList className="w-full justify-start">
+                    <TabsTrigger value="summary">
+                        {t('pages.summary')}
+                    </TabsTrigger>
+                    {isTranslatable && (
+                        <TabsTrigger value="translations">
+                            {t('pages.translations')}
+                        </TabsTrigger>
+                    )}
+                </TabsList>
+
+                <TabsContent value="summary">{children}</TabsContent>
+                {isTranslatable && (
+                    <TabsContent value="translations">
+                        {translationsContent}
+                    </TabsContent>
+                )}
+            </Tabs>
+        </[[ Artifact ]]Layout>
+    );
+}

@@ -109,19 +109,31 @@ class OutcomeMakeCommand extends GeneratorCommand
         $model = $this->outcomeModel($name);
         $modelName = class_basename($model);
         $result = $this->companionClass('result', 'Enums');
+        $featureResult = $result && str_contains($result, '\\Capabilities\\')
+            ? str_replace('\\Capabilities\\', '\\Features\\', $result)
+            : null;
+        $hasFeatureResult = $featureResult !== null && enum_exists($featureResult);
         $route = $this->option('route') ?: Str::kebab($modelName);
 
+        $imports = [
+            'Heritage\\Outcomes\\Outcome',
+            $model,
+            $result ? 'Heritage\\Actions\\Action' : null,
+            $result,
+        ];
+
+        $renderedImports = $this->renderImports($imports);
+        if ($hasFeatureResult) {
+            $featureAlias = class_basename($result).'Feature';
+            $renderedImports .= "\nuse {$featureResult} as {$featureAlias};";
+        }
+
         $replacements = [
-            '{{ imports }}' => $this->renderImports([
-                'Heritage\\Outcomes\\Outcome',
-                $model,
-                $result ? 'Heritage\\Actions\\Action' : null,
-                $result,
-            ]),
+            '{{ imports }}' => $renderedImports,
             '{{ model }}' => $modelName,
             '{{ lang }}' => $this->langGroup($modelName),
             '{{ route }}' => $route,
-            '{{ actions }}' => $result ? $this->viewAction($modelName, class_basename($result), $route) : '',
+            '{{ actions }}' => $result ? $this->viewAction($modelName, class_basename($result), $route, $hasFeatureResult ? class_basename($result).'Feature' : null) : '',
         ];
 
         return str_replace(array_keys($replacements), array_values($replacements), parent::buildClass($name));
@@ -162,8 +174,37 @@ class OutcomeMakeCommand extends GeneratorCommand
      * @param  string  $route
      * @return string
      */
-    protected function viewAction(string $model, string $result, string $route): string
+    protected function viewAction(string $model, string $result, string $route, ?string $featureResult = null): string
     {
+        if ($featureResult !== null) {
+            return <<<PHP
+
+            /**
+             * Offer to view the record once it is saved via capability or feature.
+             *
+             * @return array<int, Action>
+             */
+            public function actions(): array
+            {
+                \$subject = \$this->subject();
+                \$saved = in_array(\$this->result, [
+                    {$result}::SUCCESS,
+                    {$featureResult}::SUCCESS,
+                    {$featureResult}::SUCCESS_NO_TRANSLATION,
+                ], true);
+
+                if (! \$saved || ! \$subject instanceof {$model}) {
+                    return parent::actions();
+                }
+
+                return [
+                    ...parent::actions(),
+                    Action::redirect(route('{$route}.show', \$subject), __('actions.view')),
+                ];
+            }
+        PHP;
+        }
+
         return <<<PHP
 
             /**

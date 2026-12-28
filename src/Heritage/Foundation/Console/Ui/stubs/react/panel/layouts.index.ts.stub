@@ -1,0 +1,2 @@
+export { [[ Artifact ]]Layout } from './[[ Artifact ]]Layout';
+

@@ -442,17 +442,87 @@ final readonly class Field
     }
 
     /**
+     * Attempt to resolve the fully-qualified model class for a foreignId field.
+     *
+     * Prefers Taxonomy's Type model for taxonomy type fields, and otherwise scans
+     * modular artifact model directories for a matching StudlyCase class name.
+     *
+     * @return string|null Leading-backslash FQCN when found, or null otherwise.
+     */
+    public function resolveForeignModelClass(): ?string
+    {
+        if ($this->type !== 'foreignId') {
+            return null;
+        }
+
+        if ($this->isTaxonomyType()) {
+            $typeClass = 'Ugarit\\Artifacts\\Taxonomy\\Models\\Type';
+
+            return class_exists($typeClass) ? '\\'.$typeClass : null;
+        }
+
+        $modelName = Str::studly($this->relation());
+
+        // Search modular artifact model folders when running inside an application
+        if (function_exists('base_path')) {
+            $matches = glob(base_path("artifacts/*/src/Models/{$modelName}.php")) ?: [];
+
+            foreach ($matches as $match) {
+                $artifactDir = basename(dirname($match, 3));
+                $candidate = 'Ugarit\\Artifacts\\'.Str::studly($artifactDir).'\\Models\\'.$modelName;
+
+                if (class_exists($candidate)) {
+                    return '\\'.$candidate;
+                }
+            }
+        }
+
+        // Fall back to the application's App\Models namespace if present
+        $appCandidate = 'App\\Models\\'.$modelName;
+
+        return class_exists($appCandidate) ? '\\'.$appCandidate : null;
+    }
+
+    /**
+     * Build the Blueprint foreign key opener statement, preferring foreignIdFor() when
+     * the related model class can be resolved safely.
+     *
+     * @param  string|null  $modelClass  Explicit model class reference to use instead of auto-resolution.
+     * @return string
+     */
+    protected function foreignIdStatement(?string $modelClass = null): string
+    {
+        $resolved = $modelClass ?? $this->resolveForeignModelClass();
+
+        if ($resolved === null) {
+            return "\$table->foreignId('{$this->name}')";
+        }
+
+        $shortName = class_basename(ltrim($resolved, '\\'));
+        $defaultColumn = Str::snake($shortName).'_id';
+
+        if ($this->name === $defaultColumn) {
+            return "\$table->foreignIdFor({$resolved}::class)";
+        }
+
+        return "\$table->foreignIdFor({$resolved}::class, '{$this->name}')";
+    }
+
+    /**
      * The Blueprint statement adding the column to an existing table, without indentation.
      *
      * The rows already there need a value: a field that is not nullable gets false (boolean) or
      * 0 (number) as its default, and is nullable otherwise. A translatable field is meant for
      * Schema::tableTranslatable(), which adds it to the translation table, unique per locale.
      *
+     * @param  string|null  $modelClass  Optional explicit model class for foreignIdFor().
      * @return string
      */
-    public function addedColumn(): string
+    public function addedColumn(?string $modelClass = null): string
     {
-        $column = '$table->'.static::TYPES[$this->type][0]."('{$this->name}'".($this->type === 'decimal' ? ', 10, 2' : '').')';
+        $column = $this->type === 'foreignId'
+            ? $this->foreignIdStatement($modelClass)
+            : '$table->'.static::TYPES[$this->type][0]."('{$this->name}'".($this->type === 'decimal' ? ', 10, 2' : '').')';
 
         $column .= match (true) {
             $this->has('nullable') => '->nullable()',
@@ -468,7 +538,8 @@ final readonly class Field
         }
 
         if ($this->type === 'foreignId') {
-            $column .= '->constrained()->nullOnDelete()';
+            $constrained = $this->isTaxonomyType() ? "->constrained('types')" : '->constrained()';
+            $column .= $constrained.'->nullOnDelete()';
         }
 
         return $column.';';
@@ -522,11 +593,14 @@ final readonly class Field
     /**
      * The Blueprint statement creating the column, without indentation.
      *
-     * @return string e.g. "$table->foreignId('branch_id')->constrained();"
+     * @param  string|null  $modelClass  Optional explicit model class for foreignIdFor().
+     * @return string e.g. "$table->foreignIdFor(\Ugarit\Artifacts\Company\Models\Branch::class)->constrained();"
      */
-    public function column(): string
+    public function column(?string $modelClass = null): string
     {
-        $column = '$table->'.static::TYPES[$this->type][0]."('{$this->name}'".($this->type === 'decimal' ? ', 10, 2' : '').')';
+        $column = $this->type === 'foreignId'
+            ? $this->foreignIdStatement($modelClass)
+            : '$table->'.static::TYPES[$this->type][0]."('{$this->name}'".($this->type === 'decimal' ? ', 10, 2' : '').')';
 
         foreach (['nullable', 'unique', 'index', 'translatable'] as $modifier) {
             if ($this->has($modifier)) {

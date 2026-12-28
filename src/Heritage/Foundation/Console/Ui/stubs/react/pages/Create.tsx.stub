@@ -1,0 +1,57 @@
+import { Head } from '@inertiajs/react';
+import { [[ Artifact ]]Layout } from '@artifact/[[ artifact ]]/layouts';
+import {
+    EntityStoreForm,
+    type EntityFieldDefinition,
+} from '@/apps/panel/components/artifact/partials/EntityStoreForm';
+import HeadingSmall from '@/components/heading-small';
+import { useLocale } from '@/hooks/use-locale';
+import { show as artifact } from '@/routes/[[ artifact ]]/artifact';
+import { index } from '@/routes/[[ model ]]';
+[[ storeFeatureImport ]]
+import type { BreadcrumbItem } from '@/types';
+
+const plainFields: EntityFieldDefinition[] = [[ plainFields ]];
+const translatableFields: EntityFieldDefinition[] = [[ translatableFields ]];
+
+/**
+ * [[ Model ]] full create page matching Vue's `pages/Create.vue.stub` and `Store.translatable.vue.stub`:
+ * header with HeadingSmall followed directly by the full inline form including per-locale translations.
+ */
+export default function Create() {
+    const { t } = useLocale();
+
+    const modelSingular = t('[[ lang ]].singular');
+    const title = t('presentation.create.title', {
+        model_singular: modelSingular,
+    });
+    const description = t('presentation.create.description', {
+        model_singular: modelSingular,
+    });
+
+    const breadcrumbItems: BreadcrumbItem[] = [
+        { title: t('[[ artifact ]]::artifact.name'), href: artifact().url },
+        { title: t('[[ lang ]].plural_definite'), href: index().url },
+        { title, href: '#' },
+    ];
+
+    return (
+        <>
+            <Head title={t('[[ lang ]].plural')} />
+
+            <[[ Artifact ]]Layout breadcrumbs={breadcrumbItems}>
+                <div className="flex items-center justify-between bg-primary/3 p-4 ring-1 ring-primary/5">
+                    <HeadingSmall title={title} description={description} />
+                </div>
+
+                <EntityStoreForm
+                    artifact="[[ artifact ]]"
+                    entity="[[ model ]]"
+                    submitUrl={storeFeature().url}
+                    fields={plainFields}
+                    translatableFields={translatableFields}
+                />
+            </[[ Artifact ]]Layout>
+        </>
+    );
+}

@@ -1,0 +1,21 @@
+import type { ReactNode } from 'react';
+import type { BreadcrumbItem } from '@/types';
+
+/**
+ * [[ title ]] artifact layout. Its interfaces and entities are listed in the panel sidebar.
+ */
+interface [[ Artifact ]]LayoutProps {
+    breadcrumbs?: BreadcrumbItem[];
+    children: ReactNode;
+}
+
+export function [[ Artifact ]]Layout({ children }: [[ Artifact ]]LayoutProps) {
+    return (
+        <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-x-hidden">
+            {children}
+        </div>
+    );
+}
+
+export default [[ Artifact ]]Layout;
+

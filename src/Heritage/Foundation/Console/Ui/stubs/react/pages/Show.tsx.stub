@@ -1,0 +1,53 @@
+import { Head } from '@inertiajs/react';
+import { EntityTranslationsTable } from '@/apps/panel/components/artifact/partials/EntityTranslationsTable';
+import type { EntityFieldDefinition } from '@/apps/panel/components/artifact/partials/EntityStoreForm';
+import [[ Model ]]Layout from '@artifact/[[ artifact ]]/layouts/[[ Model ]]Layout';
+import { Summary } from '@artifact/[[ artifact ]]/pages/[[ model ]]/partials';
+import type { [[ Model ]] } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
+import { useLocale } from '@/hooks/use-locale';
+
+const isTranslatable = [[ isTranslatable ]];
+const translatableFields: EntityFieldDefinition[] = [[ translatableFields ]];
+
+interface Props {
+    data: [[ Model ]];
+}
+
+/**
+ * [[ Model ]] show page matching Vue's `pages/Show.vue.stub`, including the
+ * translations DataTable tab for translatable models.
+ */
+export default function Show({ data }: Props) {
+    const { t } = useLocale();
+    const record = (data ?? {}) as Record<string, unknown>;
+    const label = String(
+        record.name ?? record.title ?? record.code ?? record.id ?? '',
+    );
+
+    const translationsContent = isTranslatable ? (
+        <EntityTranslationsTable
+            artifact="[[ artifact ]]"
+            entity="[[ model ]]"
+            entityLabel={label}
+            translations={
+                record.translations as
+                    | Record<string, Record<string, unknown>>
+                    | undefined
+            }
+            translatableFields={translatableFields}
+        />
+    ) : undefined;
+
+    return (
+        <>
+            <Head title={`${t('[[ lang ]].singular')} - ${label}`} />
+
+            <[[ Model ]]Layout
+                data={data}
+                translationsContent={translationsContent}
+            >
+                <Summary [[ modelCamel ]]={data} />
+            </[[ Model ]]Layout>
+        </>
+    );
+}

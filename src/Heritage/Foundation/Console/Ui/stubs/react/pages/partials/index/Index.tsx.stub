@@ -1,0 +1,28 @@
+import type { [[ Model ]]Collection } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
+import { EntityReadTable } from '@/apps/panel/components/artifact/partials/EntityReadTable';
+import { index } from '@/routes/[[ model ]]';
+
+interface Props {
+    [[ models ]]: [[ Model ]]Collection;
+}
+
+/**
+ * [[ Models ]] table partial using Ugarit's shared TanStack DataTable.
+ */
+export default function Read({ [[ models ]]: input }: Props) {
+    const rows = Array.isArray(input)
+        ? input
+        : Array.isArray(input?.data)
+          ? input.data
+          : [];
+
+    return (
+        <EntityReadTable
+            artifact="[[ artifact ]]"
+            entity="[[ model ]]"
+            rows={rows as unknown as Record<string, unknown>[]}
+            baseUrl={index().url}
+        />
+    );
+}
+

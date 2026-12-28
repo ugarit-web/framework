@@ -1,0 +1,43 @@
+import { Head } from '@inertiajs/react';
+import { [[ Artifact ]]Layout } from '@artifact/[[ artifact ]]/layouts';
+import { UpdateDialog } from '@artifact/[[ artifact ]]/pages/[[ model ]]/partials';
+import type { [[ Model ]] } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
+import HeadingSmall from '@/components/heading-small';
+import { useLocale } from '@/hooks/use-locale';
+import { show as artifact } from '@/routes/[[ artifact ]]/artifact';
+import { index } from '@/routes/[[ model ]]';
+import type { BreadcrumbItem } from '@/types';
+
+interface Props {
+    data: [[ Model ]];
+}
+
+/**
+ * [[ Model ]] edit page matching Vue's `pages/Edit.vue.stub`.
+ */
+export default function Edit({ data }: Props) {
+    const { t } = useLocale();
+
+    const breadcrumbItems: BreadcrumbItem[] = [
+        { title: t('[[ artifact ]]::artifact.name'), href: artifact().url },
+        { title: t('[[ lang ]].plural_definite'), href: index().url },
+        { title: t('actions.edit'), href: '#' },
+    ];
+
+    return (
+        <>
+            <Head title={`${t('actions.edit')} - ${t('[[ lang ]].singular')}`} />
+
+            <[[ Artifact ]]Layout breadcrumbs={breadcrumbItems}>
+                <div className="flex items-center justify-between bg-primary/3 p-4 ring-1 ring-primary/5">
+                    <HeadingSmall
+                        title={t('actions.edit')}
+                        description={t('[[ lang ]].singular')}
+                    />
+                    <UpdateDialog record={data as unknown as Record<string, unknown>} />
+                </div>
+            </[[ Artifact ]]Layout>
+        </>
+    );
+}
+

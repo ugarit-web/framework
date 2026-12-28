@@ -1,0 +1,52 @@
+import { Head } from '@inertiajs/react';
+import { [[ Artifact ]]Layout } from '@artifact/[[ artifact ]]/layouts';
+import { [[ indexPartials ]] } from '@artifact/[[ artifact ]]/pages/[[ model ]]/partials';
+import type { [[ Model ]]Collection } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
+import HeadingSmall from '@/components/heading-small';
+import { useLocale } from '@/hooks/use-locale';
+import { show as artifact } from '@/routes/[[ artifact ]]/artifact';
+import { index } from '@/routes/[[ model ]]';
+import type { BreadcrumbItem } from '@/types';
+
+/**
+ * [[ Models ]] index page matching Vue's `pages/Index.vue.stub` design.
+ */
+interface Props {
+    data: [[ Model ]]Collection;
+}
+
+export default function Index({ data }: Props) {
+    const { t } = useLocale();
+
+    const breadcrumbItems: BreadcrumbItem[] = [
+        { title: t('[[ artifact ]]::artifact.name'), href: artifact().url },
+        { title: t('[[ lang ]].plural_definite'), href: index().url },
+    ];
+
+    const title = t('presentation.index.title', {
+        plural_definite: t('[[ lang ]].plural_definite'),
+    });
+    const description = t('presentation.index.description', {
+        plural_definite: t('[[ lang ]].plural_definite'),
+    });
+
+    return (
+        <>
+            <Head title={title} />
+
+            <[[ Artifact ]]Layout breadcrumbs={breadcrumbItems}>
+                {/* Header with the create action — exact Vue bg-primary/3 ring-1 ring-primary/5 */}
+                <div className="flex items-center justify-between bg-primary/3 p-4 ring-1 ring-primary/5">
+                    <HeadingSmall title={title} description={description} />
+[[ @create ]]
+                    <StoreDialog />
+[[ @end ]]
+                </div>
+
+                {/* [[ Models ]] table */}
+                <Read [[ models ]]={data} />
+            </[[ Artifact ]]Layout>
+        </>
+    );
+}
+

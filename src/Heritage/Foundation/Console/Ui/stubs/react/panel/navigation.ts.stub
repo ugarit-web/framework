@@ -1,0 +1,25 @@
+import { show as summary } from '@/routes/[[ artifact ]]/artifact';
+import type { NavItem } from '@/types';
+import { LayoutDashboard } from 'lucide-react';
+
+export type [[ Artifact ]]NavItem = NavItem & { ignoreNested?: boolean };
+
+/**
+ * Entities belonging to the [[ title ]] artifact in sidebar order.
+ */
+export const [[ artifactCamel ]]Entities = (): [[ Artifact ]]NavItem[] => [
+];
+
+/**
+ * Full navigation items of the [[ title ]] artifact (summary interface, then entities).
+ */
+export const [[ artifactCamel ]]NavItems = (): [[ Artifact ]]NavItem[] => [
+    {
+        title: 'Summary',
+        href: summary().url,
+        icon: LayoutDashboard,
+        ignoreNested: true,
+    },
+    ...[[ artifactCamel ]]Entities(),
+];
+

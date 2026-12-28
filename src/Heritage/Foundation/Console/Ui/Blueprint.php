@@ -296,12 +296,23 @@ class Blueprint
         }
 
         $source = Str::after($files->get($path), 'function rules(');
-        preg_match_all("/'(\\w+)'\\s*=>\\s*'([^']*)'/", $source, $matches, PREG_SET_ORDER);
         $rules = [];
 
-        foreach ($matches as [, $name, $rule]) {
-            if ($name !== 'force') {
-                $rules[$name] = $rule;
+        // Match both string rules ('field' => 'required|string') and array rules ('field' => ['required', 'string', ...])
+        preg_match_all("/'(\\w+)'\\s*=>\\s*(?:'([^']*)'|\\[([^\\]]*)\\])/", $source, $matches, PREG_SET_ORDER);
+
+        foreach ($matches as $match) {
+            $name = $match[1];
+
+            if ($name === 'force') {
+                continue;
+            }
+
+            if (isset($match[3]) && $match[3] !== '') {
+                preg_match_all("/'([^']+)'/", $match[3], $parts);
+                $rules[$name] = implode('|', $parts[1]);
+            } else {
+                $rules[$name] = $match[2];
             }
         }
 

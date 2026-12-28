@@ -17,7 +17,8 @@ use InvalidArgumentException;
  * 1. Application notation: "app/PagePath" (e.g. "panel/Dashboard", "auth/Login") is
  *    resources/js/apps/{app}/pages/{PagePath}.
  * 2. Artifact notation: "artifact::PagePath" (e.g. "i18n::language/Index") is a page of the
- *    artifact's panel, resources/js/apps/panel/artifacts/{artifact}/pages, or of its package,
+ *    artifact under resources/js/apps/panel/pages/{artifact}, resources/js/artifacts/{artifact}/pages,
+ *    the legacy resources/js/apps/panel/artifacts/{artifact}/pages, or of its package,
  *    artifacts/{artifact}/resources/js/pages.
  * A frontend without resources/js/apps keeps finding its pages in the given paths
  * (config('inertia.pages.paths'), resources/js/pages by default).
@@ -86,6 +87,7 @@ class PageFinder extends FileViewFinder
 
             return [[
                 resource_path("js/apps/panel/pages/{$artifact}"),
+                resource_path("js/artifacts/{$artifact}/pages"),
                 resource_path("js/apps/panel/artifacts/{$artifact}/pages"),
                 base_path("artifacts/{$artifact}/resources/js/pages"),
             ], $path];

@@ -1142,9 +1142,15 @@ class VueStack implements Stack
             } elseif ($field['kind'] === 'foreign') {
                 $related = $field['related'];
                 $relatedLabel = Str::camel($related).'Label';
-                $comment = 'The '.Str::lower(Str::headline($related)).' of the record, linking to it.';
-                $accessor = "id: '{$name}',\n        accessorFn: (record) => {$relatedLabel}(record.{$name}),";
-                $cell = "({ row }) =>\n            row.original.{$name}\n                ? h(\n                      Link,\n                      {\n                          href: show{$related}.url(row.original.{$name}),\n                          class: 'text-primary hover:underline',\n                      },\n                      () => row.getValue('{$name}') as string,\n                  )\n                : ''";
+                $labelKey = Str::replaceLast('_id', '', $name).'_label';
+                $comment = 'The '.Str::lower(Str::headline($related)).' of the record, linking to it by readable label.';
+                $accessor = "id: '{$name}',\n        accessorFn: (record: any) => record.{$labelKey} || {$relatedLabel}(record.{$name}),";
+                $cell = "({ row }) =>\n            row.original.{$name}\n                ? h(\n                      Link,\n                      {\n                          href: show{$related}.url(row.original.{$name}),\n                          class: 'text-primary hover:underline',\n                      },\n                      () => (row.original as any).{$labelKey} || {$relatedLabel}(row.original.{$name}),\n                  )\n                : '—'";
+            } elseif (str_ends_with($name, '_id')) {
+                $labelKey = Str::replaceLast('_id', '', $name).'_label';
+                $comment = 'The '.str_replace('_', ' ', Str::replaceLast('_id', '', $name)).' rendered with its readable label.';
+                $accessor = "id: '{$name}',\n        accessorFn: (record: any) => record.{$labelKey} ?? String(record.{$name} ?? ''),";
+                $cell = "({ row }) => h('div', (row.original as any).{$labelKey} ?? (row.original.{$name} != null ? `#\${row.original.{$name}}` : '—'))";
             } else {
                 $comment = 'The '.str_replace('_', ' ', $name).'.';
                 $cell = "({ row }) => h('div', String(row.getValue('{$name}') ?? ''))";

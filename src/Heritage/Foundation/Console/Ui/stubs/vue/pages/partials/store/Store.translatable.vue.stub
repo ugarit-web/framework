@@ -129,9 +129,24 @@ const onSuccess = () => {
                         <Trash2 class="h-4 w-4" />
                     </Button>
 
-                    <DropdownMenu
+                    <Button
                         v-if="
-                            availableLocales.length > 0 &&
+                            availableLocales.length === 1 &&
+                            code === activeLocales[activeLocales.length - 1]
+                        "
+                        type="button"
+                        appearance="outline"
+                        color="neutral"
+                        size="sm"
+                        @click="addLocale(availableLocales[0].code)"
+                    >
+                        <Plus class="h-4 w-4" />
+                        {{ availableLocales[0].language.native_name }}
+                    </Button>
+
+                    <DropdownMenu
+                        v-else-if="
+                            availableLocales.length > 1 &&
                             code === activeLocales[activeLocales.length - 1]
                         "
                     >

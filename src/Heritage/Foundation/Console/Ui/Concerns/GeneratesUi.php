@@ -6,6 +6,7 @@ namespace Heritage\Foundation\Console\Ui\Concerns;
 
 use Closure;
 use Heritage\Foundation\Console\Concerns\EditsSource;
+use Heritage\Foundation\Console\Ui\Stacks\ReactStack;
 use Heritage\Foundation\Console\Ui\Stacks\Stack;
 use Heritage\Foundation\Console\Ui\Stacks\VueStack;
 use Heritage\Support\Str;
@@ -30,6 +31,7 @@ trait GeneratesUi
      */
     protected static array $stacks = [
         'vue' => VueStack::class,
+        'react' => ReactStack::class,
     ];
 
     /**
@@ -118,7 +120,7 @@ trait GeneratesUi
      */
     protected function artifactPath(string $artifact, string $path = ''): string
     {
-        return $this->panelPath("artifacts/{$artifact}".($path === '' ? '' : '/'.$path));
+        return $this->ugarit->basePath("resources/js/artifacts/{$artifact}".($path === '' ? '' : '/'.$path));
     }
 
     /**

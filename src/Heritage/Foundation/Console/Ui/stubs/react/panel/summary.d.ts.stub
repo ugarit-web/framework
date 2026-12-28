@@ -1,0 +1,38 @@
+export interface SummaryEntity {
+    name: string;
+    slug?: string;
+    lang?: string;
+    url?: string | null;
+    records?: number;
+    count?: number;
+    capabilities?: number;
+    features?: number;
+    translatable?: boolean;
+}
+
+export interface SummaryActivity {
+    id?: string | number;
+    entity?: string;
+    action?: 'created' | 'updated' | 'deleted' | string;
+    title?: string;
+    description?: string;
+    at?: string;
+    created_at?: string;
+}
+
+export interface ArtifactSummary {
+    name?: string;
+    slug?: string;
+    stats: {
+        entities: number;
+        records: number;
+        created_this_month: number;
+        translations: number;
+        translatable: number;
+        capabilities: number;
+        features: number;
+    };
+    entities: SummaryEntity[];
+    activity?: SummaryActivity[];
+}
+
