@@ -472,6 +472,108 @@ class AppNameCommand extends Command
 
             $this->writeIfChanged($relativePath, $path, $original, $updated, $dryRun);
         }
+
+        // Also update flat JSON translation files (e.g. lang/en.json, lang/ar.json) used by React/Vue starter kits.
+        $this->updateJsonLangFiles($langDir, $name, $nameAr, $slug, $legalName, $legalNameAr, $dryRun);
+    }
+
+    /**
+     * Update application branding keys (`app.*`) inside flat lang/{locale}.json translation files.
+     *
+     * @param  string  $langDir
+     * @param  string  $name
+     * @param  string|null  $nameAr
+     * @param  string  $slug
+     * @param  string|null  $legalName
+     * @param  string|null  $legalNameAr
+     * @param  bool  $dryRun
+     * @return void
+     */
+    protected function updateJsonLangFiles(
+        string $langDir,
+        string $name,
+        ?string $nameAr,
+        string $slug,
+        ?string $legalName,
+        ?string $legalNameAr,
+        bool $dryRun
+    ): void {
+        foreach ($this->files->files($langDir) as $file) {
+            if (strtolower($file->getExtension()) !== 'json') {
+                continue;
+            }
+
+            $locale = $file->getBasename('.json');
+            $relativePath = "lang/{$locale}.json";
+            $path = $file->getPathname();
+
+            $isArabic = $locale === 'ar' || str_starts_with($locale, 'ar_') || str_starts_with($locale, 'ar-');
+            $targetName = $isArabic ? $nameAr : $name;
+
+            if ($isArabic && $targetName === null && $legalNameAr === null) {
+                $this->components->twoColumnDetail($relativePath, '<fg=gray>skipped (pass --name-ar)</>');
+
+                continue;
+            }
+
+            $original = $this->files->get($path);
+            $decoded = json_decode($original, true);
+
+            if (! is_array($decoded)) {
+                continue;
+            }
+
+            $oldName = isset($decoded['app.name']) && is_string($decoded['app.name']) ? trim($decoded['app.name']) : '';
+            $changed = false;
+
+            // Update only `app.*` branding keys so framework/starter-kit documentation strings stay intact.
+            foreach ($decoded as $key => $value) {
+                if (! is_string($key) || ! is_string($value) || ! str_starts_with($key, 'app.')) {
+                    continue;
+                }
+
+                $newValue = $value;
+
+                if ($key === 'app.name' && $targetName !== null) {
+                    $newValue = $targetName;
+                } elseif ($key === 'app.legal_name' && $isArabic && $legalNameAr !== null) {
+                    $newValue = $legalNameAr;
+                } elseif ($key === 'app.legal_name' && ! $isArabic && $legalName !== null) {
+                    $newValue = $legalName;
+                } elseif ($key === 'app.slug' && ! $isArabic && $slug !== '' && $this->option('slug') !== null) {
+                    $newValue = $slug;
+                } elseif ($targetName !== null && $oldName !== '' && $oldName !== $targetName) {
+                    if ($isArabic) {
+                        $newValue = str_replace($oldName, $targetName, $value);
+                    } else {
+                        $pattern = strcasecmp($oldName, 'Ugarit') === 0
+                            ? '/\b'.preg_quote($oldName, '/').'\b(?!\s+(?:framework|ecosystem|core|starter\s+kit)\b)/i'
+                            : '/\b'.preg_quote($oldName, '/').'\b/i';
+                        $newValue = preg_replace($pattern, $targetName, $value) ?? $value;
+                    }
+                }
+
+                if ($newValue !== $value) {
+                    $decoded[$key] = $newValue;
+                    $changed = true;
+                }
+            }
+
+            if (! $changed) {
+                $this->components->twoColumnDetail($relativePath, '<fg=gray>unchanged</>');
+
+                continue;
+            }
+
+            $encoded = json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+            if ($encoded === false) {
+                continue;
+            }
+
+            $updated = $encoded."\n";
+            $this->writeIfChanged($relativePath, $path, $original, $updated, $dryRun);
+        }
     }
 
     /**
