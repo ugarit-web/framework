@@ -27,6 +27,42 @@ class ArtifactSubtreeManager
     public const VERSION_PATTERN = '/^\d+\.\d{2}\.\d{2}$/';
 
     /**
+     * Supported monorepo unit kinds for multi-repository synchronization.
+     */
+    public const UNIT_ARTIFACT = 'artifact';
+
+    public const UNIT_APP = 'app';
+
+    public const UNIT_UI_ARTIFACT = 'ui-artifact';
+
+    public const UNIT_UI_APP = 'ui-app';
+
+    /**
+     * Default relative monorepo directory mapped to each unit kind.
+     *
+     * @var array<string, string>
+     */
+    public const UNIT_DIRECTORIES = [
+        self::UNIT_ARTIFACT => 'artifacts',
+        self::UNIT_APP => 'apps',
+        self::UNIT_UI_ARTIFACT => 'resources/js/artifacts',
+        self::UNIT_UI_APP => 'resources/js/apps',
+    ];
+
+    /**
+     * Default repository name prefixes clearly distinguishing backend vs frontend units
+     * inside a single company or project GitHub organization.
+     *
+     * @var array<string, string>
+     */
+    public const DEFAULT_UNIT_PREFIXES = [
+        self::UNIT_ARTIFACT => 'backend-artifact-',
+        self::UNIT_APP => 'backend-app-',
+        self::UNIT_UI_ARTIFACT => 'frontend-artifact-',
+        self::UNIT_UI_APP => 'frontend-app-',
+    ];
+
+    /**
      * Credential store used to build ephemeral Git authentication arguments.
      *
      * @var \Heritage\Foundation\Git\GitCredentialStore
@@ -66,15 +102,307 @@ class ArtifactSubtreeManager
     }
 
     /**
-     * Build the target repository name for an artifact using the configured prefix.
+     * Build the target repository name for an artifact or unit using the configured prefix.
      *
-     * @param  string  $slug  Artifact slug (e.g. "i18n").
-     * @param  string  $repoPrefix  Optional repository prefix (e.g. "" or "artifact-").
+     * @param  string  $slug  Unit slug (e.g. "i18n", "panel").
+     * @param  string  $repoPrefix  Optional repository prefix (e.g. "backend-artifact-").
      * @return string
      */
     public function formatRepositoryName(string $slug, string $repoPrefix = ''): string
     {
         return trim($repoPrefix).strtolower(trim($slug));
+    }
+
+    /**
+     * Normalize a user-supplied unit kind string to a canonical kind constant or "all".
+     *
+     * @param  string  $kind  Raw kind flag (e.g. "all", "artifact", "app", "ui-app", "frontend-artifact").
+     * @return string
+     *
+     * @throws \InvalidArgumentException When the kind value is unrecognized.
+     */
+    public function normalizeUnitKind(string $kind): string
+    {
+        return match (strtolower(trim($kind))) {
+            'all', '*' => 'all',
+            'artifact', 'artifacts', 'backend-artifact', 'backend-artifacts' => self::UNIT_ARTIFACT,
+            'app', 'apps', 'backend-app', 'backend-apps' => self::UNIT_APP,
+            'ui-artifact', 'ui-artifacts', 'frontend-artifact', 'frontend-artifacts' => self::UNIT_UI_ARTIFACT,
+            'ui-app', 'ui-apps', 'frontend-app', 'frontend-apps' => self::UNIT_UI_APP,
+            default => throw new InvalidArgumentException(
+                sprintf('Invalid unit kind [%s]. Expected one of: all, artifact, app, ui-artifact, ui-app.', $kind)
+            ),
+        };
+    }
+
+    /**
+     * Resolve the repository name prefix for a specific unit kind.
+     *
+     * Precedence order:
+     * 1. Explicit `--prefix` CLI override (when non-null).
+     * 2. Per-kind entry in `config('artifacts.git.prefixes')`.
+     * 3. Legacy single `repo_prefix` config value for backend artifacts only (when non-empty).
+     * 4. Built-in `DEFAULT_UNIT_PREFIXES` so backend and frontend repos are always unambiguous.
+     *
+     * @param  string  $kind  Canonical unit kind constant.
+     * @param  array<string, string>|null  $configuredPrefixes  Optional map from config('artifacts.git.prefixes').
+     * @param  string|null  $explicitOverride  Optional CLI `--prefix` override.
+     * @param  string  $legacyPrefix  Optional legacy `artifacts.git.repo_prefix` value.
+     * @return string
+     */
+    public function resolveUnitPrefix(
+        string $kind,
+        ?array $configuredPrefixes = null,
+        ?string $explicitOverride = null,
+        string $legacyPrefix = ''
+    ): string {
+        if ($explicitOverride !== null) {
+            return $explicitOverride;
+        }
+
+        if (is_array($configuredPrefixes) && array_key_exists($kind, $configuredPrefixes) && is_string($configuredPrefixes[$kind])) {
+            return $configuredPrefixes[$kind];
+        }
+
+        if ($kind === self::UNIT_ARTIFACT && $legacyPrefix !== '') {
+            return $legacyPrefix;
+        }
+
+        return self::DEFAULT_UNIT_PREFIXES[$kind] ?? '';
+    }
+
+    /**
+     * Discover all modular units inside the monorepo across backend and frontend directories.
+     *
+     * Ordering guarantees backend artifacts appear first, followed by backend apps,
+     * frontend artifacts, and finally frontend apps. Within each kind, units are
+     * topologically sorted according to their declared `requires` dependencies.
+     *
+     * @param  string  $basePath  Main project root directory.
+     * @param  array<int, string>|string  $kinds  "all", a single unit kind string, or a list of unit kinds.
+     * @return array<int, array{kind: string, id: string, slug: string, name: string, version: string, description: string, path: string, rel_path: string, requires: array<int, string>}>
+     */
+    public function discoverMonorepoUnits(string $basePath, array|string $kinds = 'all'): array
+    {
+        // Expand requested kinds into the canonical processing order.
+        if (is_string($kinds)) {
+            $normalized = $this->normalizeUnitKind($kinds);
+            $targetKinds = $normalized === 'all'
+                ? array_keys(self::UNIT_DIRECTORIES)
+                : [$normalized];
+        } else {
+            $targetKinds = [];
+            foreach ($kinds as $k) {
+                $normalized = $this->normalizeUnitKind((string) $k);
+                if ($normalized === 'all') {
+                    $targetKinds = array_keys(self::UNIT_DIRECTORIES);
+                    break;
+                }
+                $targetKinds[] = $normalized;
+            }
+            $targetKinds = array_values(array_unique($targetKinds));
+        }
+
+        $allUnits = [];
+
+        foreach ($targetKinds as $kind) {
+            if ($kind === self::UNIT_ARTIFACT) {
+                foreach ($this->discoverMonorepoArtifacts($basePath) as $artifact) {
+                    $allUnits[] = ['kind' => self::UNIT_ARTIFACT] + $artifact;
+                }
+
+                continue;
+            }
+
+            $relDir = self::UNIT_DIRECTORIES[$kind];
+            foreach ($this->discoverGenericUnitsInDirectory($basePath, $kind, $relDir) as $unit) {
+                $allUnits[] = $unit;
+            }
+        }
+
+        return $allUnits;
+    }
+
+    /**
+     * Discover non-artifact units (backend apps, frontend artifacts, frontend apps)
+     * in the given directory and sort them topologically by their declared `requires`.
+     *
+     * @param  string  $basePath  Main project root directory.
+     * @param  string  $kind  Canonical unit kind constant.
+     * @param  string  $relDir  Relative directory path using forward slashes.
+     * @return array<int, array{kind: string, id: string, slug: string, name: string, version: string, description: string, path: string, rel_path: string, requires: array<int, string>}>
+     */
+    protected function discoverGenericUnitsInDirectory(string $basePath, string $kind, string $relDir): array
+    {
+        $absDir = rtrim($basePath, '/\\').DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relDir);
+
+        if (! is_dir($absDir)) {
+            return [];
+        }
+
+        $entries = scandir($absDir) ?: [];
+        sort($entries);
+
+        $raw = [];
+        $depGraph = [];
+
+        foreach ($entries as $entry) {
+            if ($entry === '.' || $entry === '..' || str_starts_with($entry, '.')) {
+                continue;
+            }
+
+            $dir = $absDir.DIRECTORY_SEPARATOR.$entry;
+            if (! is_dir($dir)) {
+                continue;
+            }
+
+            $meta = $this->readGenericUnitMetadata($dir, $kind, $entry);
+            $id = $meta['id'];
+            $raw[$id] = [
+                'kind' => $kind,
+                'id' => $id,
+                'slug' => $entry,
+                'name' => $meta['name'],
+                'version' => ltrim($meta['version'], 'vV'),
+                'description' => $meta['description'],
+                'path' => $dir,
+                'rel_path' => "{$relDir}/{$entry}",
+                'requires' => $meta['requires'],
+            ];
+            $depGraph[$id] = $meta['requires'];
+        }
+
+        return array_values($this->topologicalSortUnits($raw, $depGraph));
+    }
+
+    /**
+     * Extract metadata for a backend app or frontend unit from optional manifest files
+     * (`app.php`, `ui.json`, `package.json`, or `composer.json`), falling back to safe defaults.
+     *
+     * @param  string  $dir  Absolute path to the unit directory.
+     * @param  string  $kind  Canonical unit kind constant.
+     * @param  string  $slug  Directory slug name.
+     * @return array{id: string, name: string, version: string, description: string, requires: array<int, string>}
+     */
+    protected function readGenericUnitMetadata(string $dir, string $kind, string $slug): array
+    {
+        $defaultLabel = match ($kind) {
+            self::UNIT_APP => 'Backend App',
+            self::UNIT_UI_ARTIFACT => 'Frontend Artifact',
+            self::UNIT_UI_APP => 'Frontend App',
+            default => 'Unit',
+        };
+
+        $meta = [
+            'id' => strtolower($slug),
+            'name' => Str::studly($slug).' '.$defaultLabel,
+            'version' => '1.00.00',
+            'description' => '',
+            'requires' => [],
+        ];
+
+        // 1. Check backend PHP manifest (`app.php`).
+        $appManifest = $dir.DIRECTORY_SEPARATOR.'app.php';
+        if ($kind === self::UNIT_APP && is_file($appManifest)) {
+            $loaded = require $appManifest;
+            if (is_array($loaded)) {
+                $meta['id'] = (string) ($loaded['id'] ?? $meta['id']);
+                $meta['name'] = (string) ($loaded['name'] ?? $meta['name']);
+                $meta['version'] = (string) ($loaded['version'] ?? $meta['version']);
+                $meta['description'] = (string) ($loaded['description'] ?? $meta['description']);
+                $meta['requires'] = is_array($loaded['requires'] ?? null)
+                    ? array_values(array_unique(array_map('strval', $loaded['requires'])))
+                    : $meta['requires'];
+
+                return $meta;
+            }
+            if (is_object($loaded)) {
+                $meta['id'] = isset($loaded->id) && $loaded->id !== '' ? (string) $loaded->id : $meta['id'];
+                $meta['name'] = isset($loaded->name) && $loaded->name !== '' ? (string) $loaded->name : $meta['name'];
+                $meta['version'] = isset($loaded->version) && $loaded->version !== '' ? (string) $loaded->version : $meta['version'];
+                $meta['description'] = isset($loaded->description) ? (string) $loaded->description : $meta['description'];
+                $meta['requires'] = isset($loaded->requires) && is_array($loaded->requires)
+                    ? array_values(array_unique(array_map('strval', $loaded->requires)))
+                    : $meta['requires'];
+
+                return $meta;
+            }
+        }
+
+        // 2. Check JSON manifests in precedence order (`ui.json`, `package.json`, `composer.json`).
+        $candidates = in_array($kind, [self::UNIT_UI_APP, self::UNIT_UI_ARTIFACT], true)
+            ? ['ui.json', 'package.json']
+            : ['composer.json'];
+
+        foreach ($candidates as $filename) {
+            $file = $dir.DIRECTORY_SEPARATOR.$filename;
+            if (! is_file($file)) {
+                continue;
+            }
+
+            $decoded = json_decode((string) file_get_contents($file), true);
+            if (! is_array($decoded)) {
+                continue;
+            }
+
+            if (isset($decoded['id']) && is_string($decoded['id']) && $decoded['id'] !== '') {
+                $meta['id'] = $decoded['id'];
+            }
+            if (isset($decoded['name']) && is_string($decoded['name']) && $decoded['name'] !== '') {
+                $meta['name'] = $decoded['name'];
+            }
+            if (isset($decoded['version']) && is_string($decoded['version']) && preg_match(self::VERSION_PATTERN, ltrim($decoded['version'], 'vV'))) {
+                $meta['version'] = ltrim($decoded['version'], 'vV');
+            }
+            if (isset($decoded['description']) && is_string($decoded['description'])) {
+                $meta['description'] = $decoded['description'];
+            }
+            if (isset($decoded['requires']) && is_array($decoded['requires'])) {
+                $meta['requires'] = array_values(array_unique(array_map('strval', $decoded['requires'])));
+            }
+
+            break;
+        }
+
+        return $meta;
+    }
+
+    /**
+     * Perform depth-first topological sorting with cycle protection over a unit map.
+     *
+     * @param  array<string, array<string, mixed>>  $raw  Units keyed by ID.
+     * @param  array<string, array<int, string>>  $depGraph  Dependency IDs keyed by unit ID.
+     * @return array<string, array<string, mixed>>
+     */
+    protected function topologicalSortUnits(array $raw, array $depGraph): array
+    {
+        $sorted = [];
+        $visited = [];
+        $visiting = [];
+
+        $visit = static function (string $id) use (&$visit, &$depGraph, &$raw, &$sorted, &$visited, &$visiting): void {
+            if (isset($visited[$id]) || isset($visiting[$id])) {
+                return;
+            }
+
+            $visiting[$id] = true;
+
+            foreach ($depGraph[$id] ?? [] as $dep) {
+                if (isset($raw[$dep])) {
+                    $visit($dep);
+                }
+            }
+
+            unset($visiting[$id]);
+            $visited[$id] = true;
+            $sorted[$id] = $raw[$id];
+        };
+
+        foreach (array_keys($raw) as $id) {
+            $visit($id);
+        }
+
+        return $sorted;
     }
 
     /**
@@ -119,10 +447,10 @@ class ArtifactSubtreeManager
                 continue;
             }
 
-            $id = $manifest->id !== '' ? $manifest->id : strtolower($entry);
+            $id = (isset($manifest->id) && $manifest->id !== '') ? (string) $manifest->id : strtolower($entry);
             $deps = [];
 
-            foreach ($manifest->requires as $req) {
+            foreach (is_array($manifest->requires ?? null) ? $manifest->requires : [] as $req) {
                 $depSlug = Str::before((string) $req, '.');
                 if ($depSlug !== '' && $depSlug !== $id) {
                     $deps[] = $depSlug;
@@ -132,9 +460,9 @@ class ArtifactSubtreeManager
             $raw[$id] = [
                 'id' => $id,
                 'slug' => $entry,
-                'name' => $manifest->name !== '' ? $manifest->name : Str::studly($id).' Domain',
-                'version' => ltrim($manifest->version !== '' ? $manifest->version : '1.00.00', 'vV'),
-                'description' => $manifest->description,
+                'name' => (isset($manifest->name) && $manifest->name !== '') ? (string) $manifest->name : Str::studly($id).' Domain',
+                'version' => ltrim((isset($manifest->version) && $manifest->version !== '') ? (string) $manifest->version : '1.00.00', 'vV'),
+                'description' => isset($manifest->description) ? (string) $manifest->description : '',
                 'path' => $dir,
                 'rel_path' => "{$relDir}/{$entry}",
                 'requires' => array_values(array_unique($deps)),

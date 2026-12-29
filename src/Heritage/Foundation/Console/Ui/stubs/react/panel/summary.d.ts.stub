@@ -13,7 +13,7 @@ export interface SummaryEntity {
 export interface SummaryActivity {
     id?: string | number;
     entity?: string;
-    action?: 'created' | 'updated' | 'deleted' | string;
+    action?: 'created' | 'updated' | 'deleted' | (string & {});
     title?: string;
     description?: string;
     at?: string;

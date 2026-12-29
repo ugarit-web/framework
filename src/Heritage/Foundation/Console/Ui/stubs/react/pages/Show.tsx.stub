@@ -5,6 +5,7 @@ import [[ Model ]]Layout from '@artifact/[[ artifact ]]/layouts/[[ Model ]]Layou
 import { Summary } from '@artifact/[[ artifact ]]/pages/[[ model ]]/partials';
 import type { [[ Model ]] } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
 import { useLocale } from '@/hooks/use-locale';
+import { toDisplayString } from '@/lib/formatValue';
 
 const isTranslatable = [[ isTranslatable ]];
 const translatableFields: EntityFieldDefinition[] = [[ translatableFields ]];
@@ -20,8 +21,8 @@ interface Props {
 export default function Show({ data }: Props) {
     const { t } = useLocale();
     const record = (data ?? {}) as Record<string, unknown>;
-    const label = String(
-        record.name ?? record.title ?? record.code ?? record.id ?? '',
+    const label = toDisplayString(
+        record.name ?? record.title ?? record.code ?? record.id,
     );
 
     const translationsContent = isTranslatable ? (

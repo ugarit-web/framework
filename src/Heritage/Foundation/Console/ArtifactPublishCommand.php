@@ -28,21 +28,22 @@ class ArtifactPublishCommand extends Command
      * @var string
      */
     protected $signature = 'artifact:publish
-                    {slug? : The slug of the artifact to publish (e.g. i18n, users)}
-                    {--all : Publish all monorepo artifacts in topological dependency order}
-                    {--org= : Override the target GitHub organization for artifacts}
+                    {slug? : The slug of the unit to publish (e.g. i18n, panel, users)}
+                    {--kind=artifact : Unit kind to publish (all, artifact, app, ui-artifact, ui-app)}
+                    {--all : Publish all units of the selected kind in topological dependency order}
+                    {--org= : Override the target GitHub organization for units}
                     {--prefix= : Override the repository name prefix}
-                    {--public : Create newly provisioned artifact repositories as public}
-                    {--private : Create newly provisioned artifact repositories as private}
+                    {--public : Create newly provisioned repositories as public}
+                    {--private : Create newly provisioned repositories as private}
                     {--no-tag : Push the split branch without creating or pushing the vX.YY.ZZ tag}
-                    {--packagist : Synchronize public artifact repositories with Packagist API}';
+                    {--packagist : Synchronize public backend artifact repositories with Packagist API}';
 
     /**
      * The console command description.
      *
      * @var string
      */
-    protected $description = 'Split and publish monorepo Artifacts to their standalone GitHub organization repositories';
+    protected $description = 'Split and publish monorepo units (artifacts and apps) to standalone GitHub repositories';
 
     /**
      * Execute the console command.
@@ -62,45 +63,50 @@ class ArtifactPublishCommand extends Command
         $publishAll = (bool) $this->option('all');
 
         if ($slugArg === null && ! $publishAll) {
-            $this->components->error('Specify an artifact slug (e.g. [php scribe artifact:publish i18n]) or pass [--all].');
+            $this->components->error('Specify a unit slug (e.g. [php scribe artifact:publish i18n --kind=artifact]) or pass [--all].');
 
             return self::FAILURE;
         }
 
-        $discovered = $subtree->discoverMonorepoArtifacts($basePath);
+        try {
+            $kindOption = $subtree->normalizeUnitKind((string) $this->option('kind'));
+        } catch (\InvalidArgumentException $e) {
+            $this->components->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
+        $discovered = $subtree->discoverMonorepoUnits($basePath, $kindOption);
 
         if ($discovered === []) {
-            $this->components->warn('No modular artifacts found in [artifacts/].');
+            $this->components->warn("No monorepo units found for kind [{$kindOption}].");
 
             return self::FAILURE;
         }
 
-        // Filter target artifacts while preserving topological dependency order.
+        // Filter target units while preserving canonical kind and topological dependency order.
         if ($publishAll) {
-            $targets = array_values($discovered);
+            $targets = $discovered;
         } else {
-            $matched = null;
-            foreach ($discovered as $art) {
-                if ($art['id'] === $slugArg || strtolower($art['slug']) === $slugArg) {
-                    $matched = $art;
-                    break;
-                }
-            }
-            if ($matched === null) {
-                $this->components->error("Artifact [{$slugArg}] was not found in [artifacts/].");
+            $targets = array_values(array_filter(
+                $discovered,
+                static fn (array $unit): bool => $unit['id'] === $slugArg || strtolower($unit['slug']) === $slugArg
+            ));
+
+            if ($targets === []) {
+                $this->components->error("Unit [{$slugArg}] was not found for kind [{$kindOption}].");
 
                 return self::FAILURE;
             }
-            $targets = [$matched];
         }
 
         $detectedOrg = $subtree->detectOriginOrganization($basePath) ?: '';
-        $artifactsOrg = (string) ($this->option('org')
-            ?: config('artifacts.git.artifacts_organization')
+        $targetOrg = (string) ($this->option('org')
             ?: config('artifacts.git.organization')
+            ?: config('artifacts.git.artifacts_organization')
             ?: $detectedOrg);
 
-        $creds = $credentialStore->resolveCredentials($artifactsOrg !== '' ? $artifactsOrg : null);
+        $creds = $credentialStore->resolveCredentials($targetOrg !== '' ? $targetOrg : null);
 
         if ($creds === null) {
             $this->components->error('No GitHub organization credentials found. Run [php scribe git:auth] first.');
@@ -108,13 +114,14 @@ class ArtifactPublishCommand extends Command
             return self::FAILURE;
         }
 
-        if ($artifactsOrg === '') {
-            $artifactsOrg = $creds['artifacts_organization'];
+        if ($targetOrg === '') {
+            $targetOrg = $creds['organization'] !== '' ? $creds['organization'] : $creds['artifacts_organization'];
         }
 
-        $repoPrefix = $this->option('prefix') !== null
-            ? (string) $this->option('prefix')
-            : (string) config('artifacts.git.repo_prefix', '');
+        $configuredPrefixes = config('artifacts.git.prefixes');
+        $configuredPrefixes = is_array($configuredPrefixes) ? $configuredPrefixes : null;
+        $legacyPrefix = (string) config('artifacts.git.repo_prefix', '');
+        $explicitPrefix = $this->option('prefix') !== null ? (string) $this->option('prefix') : null;
 
         $defaultVis = (string) config('artifacts.git.visibility', 'private');
         $isPrivate = $this->option('public') ? false : ($this->option('private') ? true : ($defaultVis !== 'public'));
@@ -122,32 +129,33 @@ class ArtifactPublishCommand extends Command
         $syncPackagist = (bool) $this->option('packagist');
 
         $this->newLine();
-        $this->components->info(sprintf('Publishing [%d] artifact(s) to GitHub organization [%s]...', count($targets), $artifactsOrg));
+        $this->components->info(sprintf('Publishing [%d] unit(s) to GitHub organization [%s]...', count($targets), $targetOrg));
 
-        foreach ($targets as $art) {
-            $repoName = $subtree->formatRepositoryName($art['slug'], $repoPrefix);
-            $fullRepoName = "{$artifactsOrg}/{$repoName}";
+        foreach ($targets as $unit) {
+            $repoPrefix = $subtree->resolveUnitPrefix($unit['kind'], $configuredPrefixes, $explicitPrefix, $legacyPrefix);
+            $repoName = $subtree->formatRepositoryName($unit['slug'], $repoPrefix);
+            $fullRepoName = "{$targetOrg}/{$repoName}";
 
             try {
                 // 1. Validate version law before touching remote APIs.
-                $subtree->validateVersion($art['version']);
+                $subtree->validateVersion($unit['version']);
 
                 // 2. Ensure target repository exists on GitHub organization.
                 $repoMeta = $github->ensureRepository(
-                    $artifactsOrg,
+                    $targetOrg,
                     $repoName,
                     $creds['token'],
                     $creds['username'],
-                    $art['description'] !== '' ? $art['description'] : "{$art['name']} for the Ugarit Ecosystem",
+                    $unit['description'] !== '' ? $unit['description'] : "{$unit['name']} for the Ugarit Ecosystem",
                     $isPrivate
                 );
 
                 // 3. Split subtree and push branch + immutable tag safely.
                 $result = $subtree->publishSubtree(
                     $basePath,
-                    $art['rel_path'],
+                    $unit['rel_path'],
                     $repoMeta['clone_url'],
-                    $art['version'],
+                    $unit['version'],
                     $pushTag,
                     ['username' => $creds['username'], 'token' => $creds['token']]
                 );
@@ -157,12 +165,12 @@ class ArtifactPublishCommand extends Command
                     : ($pushTag ? "tag {$result['tag']} EXISTS" : 'no-tag');
 
                 $this->components->twoColumnDetail(
-                    $fullRepoName,
+                    "[{$unit['kind']}] {$fullRepoName}",
                     sprintf('<fg=green;options=bold>PUBLISHED</> (%s, %s)', substr($result['commit_sha'], 0, 7), $tagBadge)
                 );
 
-                // 4. Trigger Packagist API sync when requested for public repositories.
-                if ($syncPackagist && ! $repoMeta['private']) {
+                // 4. Trigger Packagist API sync when requested for public backend artifact repositories.
+                if ($syncPackagist && $unit['kind'] === ArtifactSubtreeManager::UNIT_ARTIFACT && ! $repoMeta['private']) {
                     if ($creds['packagist_username'] === '' || $creds['packagist_token'] === '') {
                         $this->components->warn("Skipping Packagist sync for [{$fullRepoName}]: Packagist credentials not configured in git:auth.");
                     } else {

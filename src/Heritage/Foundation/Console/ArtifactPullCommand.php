@@ -27,8 +27,9 @@ class ArtifactPullCommand extends Command
      * @var string
      */
     protected $signature = 'artifact:pull
-                    {slug : The slug of the artifact to import or update (e.g. billing, i18n)}
-                    {--ref=main : Branch or tag reference to pull from the artifact repository}
+                    {slug : The slug of the unit to import or update (e.g. billing, i18n, panel)}
+                    {--kind=artifact : Unit kind to pull (artifact, app, ui-artifact, ui-app)}
+                    {--ref=main : Branch or tag reference to pull from the unit repository}
                     {--org= : Override the source GitHub organization slug}
                     {--prefix= : Override the repository name prefix}
                     {--url= : Explicit Git repository URL override (useful for local or custom hosts)}';
@@ -38,7 +39,7 @@ class ArtifactPullCommand extends Command
      *
      * @var string
      */
-    protected $description = 'Import or pull an Artifact from its standalone GitHub organization repository into the monorepo';
+    protected $description = 'Import or pull a monorepo unit (artifact or app) from its standalone GitHub repository';
 
     /**
      * Execute the console command.
@@ -56,25 +57,41 @@ class ArtifactPullCommand extends Command
         $ref = trim((string) $this->option('ref')) ?: 'main';
         $explicitUrl = trim((string) ($this->option('url') ?: ''));
 
-        $detectedOrg = $subtree->detectOriginOrganization($basePath) ?: '';
-        $artifactsOrg = (string) ($this->option('org')
-            ?: config('artifacts.git.artifacts_organization')
-            ?: config('artifacts.git.organization')
-            ?: $detectedOrg);
+        try {
+            $kind = $subtree->normalizeUnitKind((string) $this->option('kind'));
+        } catch (\InvalidArgumentException $e) {
+            $this->components->error($e->getMessage());
 
-        $creds = $credentialStore->resolveCredentials($artifactsOrg !== '' ? $artifactsOrg : null);
-        if ($artifactsOrg === '' && $creds !== null) {
-            $artifactsOrg = $creds['artifacts_organization'];
+            return self::FAILURE;
         }
 
-        $repoPrefix = $this->option('prefix') !== null
-            ? (string) $this->option('prefix')
-            : (string) config('artifacts.git.repo_prefix', '');
+        if ($kind === 'all') {
+            $this->components->error('Specify a single unit kind when pulling: artifact, app, ui-artifact, or ui-app.');
 
+            return self::FAILURE;
+        }
+
+        $detectedOrg = $subtree->detectOriginOrganization($basePath) ?: '';
+        $targetOrg = (string) ($this->option('org')
+            ?: config('artifacts.git.organization')
+            ?: config('artifacts.git.artifacts_organization')
+            ?: $detectedOrg);
+
+        $creds = $credentialStore->resolveCredentials($targetOrg !== '' ? $targetOrg : null);
+        if ($targetOrg === '' && $creds !== null) {
+            $targetOrg = $creds['organization'] !== '' ? $creds['organization'] : $creds['artifacts_organization'];
+        }
+
+        $configuredPrefixes = config('artifacts.git.prefixes');
+        $configuredPrefixes = is_array($configuredPrefixes) ? $configuredPrefixes : null;
+        $legacyPrefix = (string) config('artifacts.git.repo_prefix', '');
+        $explicitPrefix = $this->option('prefix') !== null ? (string) $this->option('prefix') : null;
+
+        $repoPrefix = $subtree->resolveUnitPrefix($kind, $configuredPrefixes, $explicitPrefix, $legacyPrefix);
         $repoName = $subtree->formatRepositoryName($slug, $repoPrefix);
         $remoteUrl = $explicitUrl !== ''
             ? $explicitUrl
-            : ($artifactsOrg !== '' ? "https://github.com/{$artifactsOrg}/{$repoName}.git" : '');
+            : ($targetOrg !== '' ? "https://github.com/{$targetOrg}/{$repoName}.git" : '');
 
         if ($remoteUrl === '') {
             $this->components->error('Unable to determine source organization. Run [php scribe git:auth] or pass [--org=] / [--url=].');
@@ -86,22 +103,24 @@ class ArtifactPullCommand extends Command
             ? ['username' => $creds['username'], 'token' => $creds['token']]
             : null;
 
+        $targetDir = ArtifactSubtreeManager::UNIT_DIRECTORIES[$kind];
+
         try {
-            $result = $subtree->pullSubtree($basePath, $slug, $remoteUrl, $ref, $auth);
+            $result = $subtree->pullSubtree($basePath, $slug, $remoteUrl, $ref, $auth, $targetDir);
         } catch (\Throwable $e) {
             $this->components->error($e->getMessage());
 
             return self::FAILURE;
         }
 
-        // Ensure newly imported artifacts are registered in config/artifacts.php and composer.json PSR-4.
-        if ($result['action'] === 'imported') {
+        // Register newly imported backend artifacts in config/artifacts.php and composer.json PSR-4.
+        if ($result['action'] === 'imported' && $kind === ArtifactSubtreeManager::UNIT_ARTIFACT) {
             $this->ensureArtifactEnabledInConfig($basePath, $slug);
             $this->ensureArtifactPsr4InComposer($basePath, $slug);
         }
 
         $this->components->twoColumnDetail(
-            $result['prefix'],
+            "[{$kind}] {$result['prefix']}",
             sprintf('<fg=green;options=bold>%s</> from %s (%s)', strtoupper($result['action']), $remoteUrl, $ref)
         );
         $this->newLine();

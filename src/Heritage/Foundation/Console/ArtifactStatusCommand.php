@@ -25,7 +25,8 @@ class ArtifactStatusCommand extends Command
      * @var string
      */
     protected $signature = 'artifact:status
-                    {--org= : Override the target GitHub organization for artifacts}
+                    {--kind=all : Unit kind to inspect (all, artifact, app, ui-artifact, ui-app)}
+                    {--org= : Override the target GitHub organization for units}
                     {--prefix= : Override the repository name prefix}
                     {--offline : Inspect local monorepo state only without querying remote Git refs}
                     {--json : Output synchronization status as JSON}';
@@ -35,7 +36,7 @@ class ArtifactStatusCommand extends Command
      *
      * @var string
      */
-    protected $description = 'Show Git synchronization and version tag status of monorepo Artifacts';
+    protected $description = 'Show Git synchronization and version tag status of monorepo units (artifacts and apps)';
 
     /**
      * Execute the console command.
@@ -49,59 +50,71 @@ class ArtifactStatusCommand extends Command
         GitCredentialStore $credentialStore
     ): int {
         $basePath = $this->ugarit->basePath();
-        $artifacts = $subtree->discoverMonorepoArtifacts($basePath);
 
-        if ($artifacts === []) {
-            $this->components->warn('No modular artifacts found in [artifacts/].');
+        try {
+            $kindOption = $subtree->normalizeUnitKind((string) $this->option('kind'));
+        } catch (\InvalidArgumentException $e) {
+            $this->components->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
+        $units = $subtree->discoverMonorepoUnits($basePath, $kindOption);
+
+        if ($units === []) {
+            $this->components->warn("No monorepo units found for kind [{$kindOption}].");
 
             return self::SUCCESS;
         }
 
         $detectedOrg = $subtree->detectOriginOrganization($basePath) ?: '';
-        $artifactsOrg = (string) ($this->option('org')
-            ?: config('artifacts.git.artifacts_organization')
+        $targetOrg = (string) ($this->option('org')
             ?: config('artifacts.git.organization')
+            ?: config('artifacts.git.artifacts_organization')
             ?: $detectedOrg);
 
-        $repoPrefix = $this->option('prefix') !== null
-            ? (string) $this->option('prefix')
-            : (string) config('artifacts.git.repo_prefix', '');
+        $configuredPrefixes = config('artifacts.git.prefixes');
+        $configuredPrefixes = is_array($configuredPrefixes) ? $configuredPrefixes : null;
+        $legacyPrefix = (string) config('artifacts.git.repo_prefix', '');
+        $explicitPrefix = $this->option('prefix') !== null ? (string) $this->option('prefix') : null;
 
-        $creds = $credentialStore->resolveCredentials($artifactsOrg !== '' ? $artifactsOrg : null);
-        if ($artifactsOrg === '' && $creds !== null) {
-            $artifactsOrg = $creds['artifacts_organization'];
+        $creds = $credentialStore->resolveCredentials($targetOrg !== '' ? $targetOrg : null);
+        if ($targetOrg === '' && $creds !== null) {
+            $targetOrg = $creds['organization'] !== '' ? $creds['organization'] : $creds['artifacts_organization'];
         }
 
         $auth = ($creds !== null)
             ? ['username' => $creds['username'], 'token' => $creds['token']]
             : null;
 
-        $offline = (bool) $this->option('offline') || $artifactsOrg === '';
+        $offline = (bool) $this->option('offline') || $targetOrg === '';
         $rows = [];
         $jsonPayload = [];
 
-        foreach ($artifacts as $art) {
-            $repoName = $subtree->formatRepositoryName($art['slug'], $repoPrefix);
-            $targetSlug = $artifactsOrg !== '' ? "{$artifactsOrg}/{$repoName}" : "(unconfigured)/{$repoName}";
-            $remoteUrl = $artifactsOrg !== '' ? "https://github.com/{$artifactsOrg}/{$repoName}.git" : '';
+        foreach ($units as $unit) {
+            $repoPrefix = $subtree->resolveUnitPrefix($unit['kind'], $configuredPrefixes, $explicitPrefix, $legacyPrefix);
+            $repoName = $subtree->formatRepositoryName($unit['slug'], $repoPrefix);
+            $targetSlug = $targetOrg !== '' ? "{$targetOrg}/{$repoName}" : "(unconfigured)/{$repoName}";
+            $remoteUrl = $targetOrg !== '' ? "https://github.com/{$targetOrg}/{$repoName}.git" : '';
 
             if ($offline) {
                 $dirty = is_dir($basePath.DIRECTORY_SEPARATOR.'.git')
-                    ? $subtree->hasUncommittedChanges($basePath, $art['rel_path'])
+                    ? $subtree->hasUncommittedChanges($basePath, $unit['rel_path'])
                     : false;
                 $latestTag = '-';
                 $status = $dirty ? 'Modified (Local)' : 'Clean (Offline)';
             } else {
-                $sync = $subtree->inspectSyncStatus($basePath, $art, $remoteUrl, $auth);
+                $sync = $subtree->inspectSyncStatus($basePath, $unit, $remoteUrl, $auth);
                 $latestTag = $sync['latest_remote_tag'] ?? 'None';
                 $status = $sync['status'];
             }
 
-            $deps = $art['requires'] !== [] ? implode(', ', $art['requires']) : 'None';
+            $deps = $unit['requires'] !== [] ? implode(', ', $unit['requires']) : 'None';
 
             $rows[] = [
-                $art['id'],
-                'v'.$art['version'],
+                $unit['kind'],
+                $unit['id'],
+                'v'.$unit['version'],
                 $deps,
                 $targetSlug,
                 $latestTag,
@@ -109,9 +122,11 @@ class ArtifactStatusCommand extends Command
             ];
 
             $jsonPayload[] = [
-                'id' => $art['id'],
-                'version' => 'v'.$art['version'],
-                'requires' => $art['requires'],
+                'kind' => $unit['kind'],
+                'id' => $unit['id'],
+                'path' => $unit['rel_path'],
+                'version' => 'v'.$unit['version'],
+                'requires' => $unit['requires'],
                 'repository' => $targetSlug,
                 'latest_remote_tag' => $latestTag,
                 'status' => $status,
@@ -125,9 +140,9 @@ class ArtifactStatusCommand extends Command
         }
 
         $this->newLine();
-        $this->components->info(sprintf('Monorepo Artifact Synchronization Status (%d artifacts in topological order)', count($rows)));
+        $this->components->info(sprintf('Monorepo Unit Synchronization Status (%d units, kind: %s)', count($rows), $kindOption));
         $this->table(
-            ['Artifact ID', 'Local Version', 'Requires', 'Target Repository', 'Remote Tag', 'Sync Status'],
+            ['Kind', 'ID', 'Local Version', 'Requires', 'Target Repository', 'Remote Tag', 'Sync Status'],
             $rows
         );
         $this->newLine();

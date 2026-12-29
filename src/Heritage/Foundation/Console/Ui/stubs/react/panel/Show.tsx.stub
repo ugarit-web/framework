@@ -22,6 +22,7 @@ import HeadingSmall from '@/components/heading-small';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { useLocale } from '@/hooks/use-locale';
+import { toDisplayString } from '@/lib/formatValue';
 import { show } from '@/routes/[[ artifact ]]/artifact';
 import type { BreadcrumbItem } from '@/types';
 
@@ -42,7 +43,10 @@ export default function Show({ data }: Props) {
     ];
 
     const iconMap = new Map<string, LucideIcon>(
-        [[ artifactCamel ]]Entities().map((item) => [String(item.href), item.icon as LucideIcon]),
+        [[ artifactCamel ]]Entities().map((item) => [
+            toDisplayString(item.href),
+            item.icon as LucideIcon,
+        ]),
     );
 
     const entityIcon = (entity: SummaryEntity): LucideIcon =>

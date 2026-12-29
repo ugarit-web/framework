@@ -33,6 +33,7 @@ use Heritage\Database\Console\WipeCommand;
 use Heritage\Foundation\Console\AboutCommand;
 use Heritage\Foundation\Console\ApiInstallCommand;
 use Heritage\Foundation\Console\AppBrandCommand;
+use Heritage\Foundation\Console\AppColorsCommand;
 use Heritage\Foundation\Console\AppImageCommand;
 use Heritage\Foundation\Console\AppNameCommand;
 use Heritage\Foundation\Console\ArtifactCacheCommand;
@@ -240,6 +241,7 @@ class ScribeServiceProvider extends ServiceProvider implements DeferrableProvide
     protected $devCommands = [
         'ApiInstall' => ApiInstallCommand::class,
         'AppBrand' => AppBrandCommand::class,
+        'AppColors' => AppColorsCommand::class,
         'AppImage' => AppImageCommand::class,
         'AppName' => AppNameCommand::class,
         'ArtifactList' => ArtifactListCommand::class,

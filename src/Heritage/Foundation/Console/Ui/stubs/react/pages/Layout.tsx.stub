@@ -8,6 +8,7 @@ import type { [[ Model ]] } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ 
 import HeadingSmall from '@/components/heading-small';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useLocale } from '@/hooks/use-locale';
+import { toDisplayString } from '@/lib/formatValue';
 import { show as artifact } from '@/routes/[[ artifact ]]/artifact';
 import { index, show } from '@/routes/[[ model ]]';
 import type { BreadcrumbItem } from '@/types';
@@ -31,8 +32,8 @@ export default function [[ Model ]]Layout({
 }: Props) {
     const { t, dir } = useLocale();
     const record = (data ?? {}) as Record<string, unknown>;
-    const entityLabel = String(
-        record.name ?? record.title ?? record.code ?? record.id ?? '',
+    const entityLabel = toDisplayString(
+        record.name ?? record.title ?? record.code ?? record.id,
     );
     const modelSingular = t('[[ lang ]].singular');
     const id = Number(record.id ?? 0);

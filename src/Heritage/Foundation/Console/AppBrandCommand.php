@@ -34,6 +34,14 @@ class AppBrandCommand extends Command
                     {--favicon= : Optional path to a custom favicon.ico file}
                     {--apple-icon= : Optional path to a custom apple-touch-icon.png file}
                     {--monochrome : Replace SVG fills and strokes with currentColor for theme compatibility}
+                    {--primary= : Primary brand accent hex color (e.g. #0F62FE)}
+                    {--primary-hover= : Optional override for primary hover hex color}
+                    {--primary-pressed= : Optional override for primary pressed hex color}
+                    {--secondary= : Optional override for secondary button hex color}
+                    {--accent= : Optional override for light mode soft accent wash hex color}
+                    {--accent-foreground= : Optional override for accent text hex color}
+                    {--background= : Optional override for light mode canvas background hex color}
+                    {--foreground= : Optional override for light mode primary text hex color}
                     {--no-sync-lang : Skip running lang:sync after updating translation files}
                     {--dry-run : Preview all planned changes without writing any files}
                     {--force : Force the operation to run when in production}';
@@ -67,6 +75,7 @@ class AppBrandCommand extends Command
         $logo = $this->normalizeOption('logo');
         $favicon = $this->normalizeOption('favicon');
         $appleIcon = $this->normalizeOption('apple-icon');
+        $primary = $this->normalizeOption('primary');
 
         $hasAnyOption = $name !== null
             || $nameAr !== null
@@ -75,20 +84,23 @@ class AppBrandCommand extends Command
             || $legalNameAr !== null
             || $logo !== null
             || $favicon !== null
-            || $appleIcon !== null;
+            || $appleIcon !== null
+            || $primary !== null;
 
         // Collect brand details interactively when the command is invoked without options.
         if (! $hasAnyOption && $this->input->isInteractive()) {
             $name = $this->promptOptional('New application name (English, leave blank to skip):', 'Acme Platform');
             $nameAr = $this->promptOptional('New application name (Arabic, leave blank to skip):', 'منصة أكمي');
             $logo = $this->promptOptional('Path to new logo file (leave blank to skip):', 'assets/logo.svg');
+            $primary = $this->promptOptional('Primary brand accent hex color (leave blank to skip):', '#0F62FE');
         }
 
         $shouldUpdateName = $name !== null;
         $shouldUpdateImage = $logo !== null || $favicon !== null || $appleIcon !== null;
+        $shouldUpdateColors = $primary !== null;
 
-        if (! $shouldUpdateName && ! $shouldUpdateImage) {
-            $this->components->error('Nothing to update. Provide --name and/or --logo (or --favicon / --apple-icon).');
+        if (! $shouldUpdateName && ! $shouldUpdateImage && ! $shouldUpdateColors) {
+            $this->components->error('Nothing to update. Provide --name, --logo (or --favicon / --apple-icon), and/or --primary.');
 
             return self::FAILURE;
         }
@@ -129,6 +141,30 @@ class AppBrandCommand extends Command
             ], static fn (mixed $value): bool => $value !== null && $value !== false);
 
             $exitCode = $this->call('app:image', $imageArgs);
+
+            if ($exitCode !== self::SUCCESS) {
+                return $exitCode;
+            }
+        }
+
+        // 3. Update brand color tokens across light/dark CSS foundations via app:colors.
+        if ($shouldUpdateColors) {
+            $this->components->info('Updating application color tokens...');
+
+            $colorArgs = array_filter([
+                '--primary' => $primary,
+                '--primary-hover' => $this->normalizeOption('primary-hover'),
+                '--primary-pressed' => $this->normalizeOption('primary-pressed'),
+                '--secondary' => $this->normalizeOption('secondary'),
+                '--accent' => $this->normalizeOption('accent'),
+                '--accent-foreground' => $this->normalizeOption('accent-foreground'),
+                '--background' => $this->normalizeOption('background'),
+                '--foreground' => $this->normalizeOption('foreground'),
+                '--dry-run' => $dryRun,
+                '--force' => $force,
+            ], static fn (mixed $value): bool => $value !== null && $value !== false);
+
+            $exitCode = $this->call('app:colors', $colorArgs);
 
             if ($exitCode !== self::SUCCESS) {
                 return $exitCode;
