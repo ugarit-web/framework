@@ -38,6 +38,8 @@ class GitAuthCommand extends Command
                     {--prefix= : Optional repository name prefix for artifacts (e.g. artifact-)}
                     {--visibility= : Default repository visibility for newly published artifacts (private or public)}
                     {--token= : GitHub Personal Access Token or Fine-Grained Organization Token}
+                    {--browser : Authenticate interactively via GitHub OAuth Device Flow in the browser}
+                    {--client-id= : GitHub OAuth App Client ID for browser Device Flow (overrides UGARIT_GITHUB_CLIENT_ID)}
                     {--packagist-user= : Optional Packagist username for public artifact sync}
                     {--packagist-token= : Optional Packagist API token for public artifact sync}
                     {--store=global : Where to store secret credentials (global or env)}
@@ -68,16 +70,17 @@ class GitAuthCommand extends Command
             ?: (string) config('artifacts.git.organization', '');
         $existingCreds = $credentialStore->resolveCredentials($detectedOrg ?: null);
 
-        // 1. Collect GitHub username.
+        // 1. Collect GitHub username (optional upfront when using browser Device Flow).
         $username = (string) ($this->option('username') ?: '');
-        if ($username === '') {
+        $useBrowserOption = (bool) $this->option('browser');
+        if ($username === '' && ! $useBrowserOption) {
             $defaultUser = $existingCreds['username'] ?? '';
             $username = $this->input->isInteractive()
                 ? text(
-                    label: 'GitHub Username',
+                    label: 'GitHub Username (leave blank if signing in via browser)',
                     placeholder: 'e.g. muathrabuouda',
                     default: $defaultUser,
-                    required: true
+                    required: false
                 )
                 : $defaultUser;
         }
@@ -146,22 +149,55 @@ class GitAuthCommand extends Command
                 : (in_array($defaultVis, ['private', 'public'], true) ? $defaultVis : 'private');
         }
 
-        // 5. Collect Personal Access Token securely.
+        // 5. Authenticate via GitHub browser Device Flow or Personal Access Token.
         $token = (string) ($this->option('token') ?: '');
-        if ($token === '') {
-            if ($this->input->isInteractive()) {
+        $clientId = trim((string) ($this->option('client-id') ?: env('UGARIT_GITHUB_CLIENT_ID', GitHubOrganizationClient::DEFAULT_OAUTH_CLIENT_ID)));
+
+        if ($token === '' && $this->input->isInteractive()) {
+            $authMethod = $useBrowserOption ? 'browser' : 'token';
+
+            // Offer browser sign-in when an OAuth Client ID is configured or explicitly requested.
+            if (! $useBrowserOption && $clientId !== '') {
+                $authMethod = (string) select(
+                    label: "How would you like to authenticate with GitHub for [{$organization}]?",
+                    options: [
+                        'browser' => 'Browser sign-in (GitHub OAuth Device Flow — recommended)',
+                        'token' => 'Personal Access Token (PAT / Fine-Grained Token)',
+                    ],
+                    default: 'browser'
+                );
+            }
+
+            if ($authMethod === 'browser') {
+                if ($clientId === '') {
+                    $clientId = trim((string) text(
+                        label: 'GitHub OAuth App Client ID (Device Flow enabled)',
+                        placeholder: 'Ov23li...',
+                        required: true
+                    ));
+                }
+
+                try {
+                    $token = $this->authenticateViaBrowser($github, $clientId);
+                } catch (\Throwable $e) {
+                    $this->components->error($e->getMessage());
+
+                    return self::FAILURE;
+                }
+            } else {
                 $token = password(
                     label: "GitHub Token for [{$organization}] (repo & org access)",
                     required: ($existingCreds['token'] ?? '') === ''
                 );
             }
-            if ($token === '' && ($existingCreds['token'] ?? '') !== '') {
-                $token = $existingCreds['token'];
-            }
         }
 
-        if ($username === '' || $organization === '' || $token === '') {
-            $this->components->error('GitHub username, organization, and token are required.');
+        if ($token === '' && ($existingCreds['token'] ?? '') !== '') {
+            $token = $existingCreds['token'];
+        }
+
+        if ($organization === '' || $token === '') {
+            $this->components->error('GitHub organization and authentication token are required.');
 
             return self::FAILURE;
         }
@@ -170,6 +206,9 @@ class GitAuthCommand extends Command
         if (! $this->option('skip-verify')) {
             try {
                 $profile = $github->verifyToken($token);
+                if ($username === '') {
+                    $username = $profile['login'];
+                }
                 $orgInfo = $github->verifyOrganization($organization, $token);
 
                 if ($artifactsOrg !== $organization) {
@@ -184,6 +223,12 @@ class GitAuthCommand extends Command
 
                 return self::FAILURE;
             }
+        }
+
+        if ($username === '') {
+            $this->components->error('GitHub username is required when --skip-verify is enabled.');
+
+            return self::FAILURE;
         }
 
         // 7. Persist secret credentials outside version control.
@@ -233,6 +278,59 @@ class GitAuthCommand extends Command
         $this->newLine();
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Run the GitHub OAuth Device Flow, open the user's browser, and poll for an access token.
+     *
+     * @param  \Heritage\Foundation\Git\GitHubOrganizationClient  $github
+     * @param  string  $clientId
+     * @return string Issued GitHub OAuth access token.
+     */
+    protected function authenticateViaBrowser(GitHubOrganizationClient $github, string $clientId): string
+    {
+        $device = $github->requestDeviceCode($clientId, 'repo read:org');
+
+        $this->newLine();
+        $this->components->info('One-time GitHub browser authorization:');
+        $this->components->twoColumnDetail('Verification URL', $device['verification_uri']);
+        $this->components->twoColumnDetail('One-Time Code', $device['user_code']);
+        $this->newLine();
+
+        // Attempt to open the verification URL in the user's default system browser.
+        $this->openBrowser($device['verification_uri']);
+
+        $this->components->info('Waiting for you to authorize Ugarit in your browser...');
+
+        return $github->pollDeviceAccessToken(
+            $clientId,
+            $device['device_code'],
+            $device['interval'],
+            $device['expires_in']
+        );
+    }
+
+    /**
+     * Open a URL in the operating system's default web browser (best-effort, non-blocking).
+     *
+     * @param  string  $url
+     * @return void
+     */
+    protected function openBrowser(string $url): void
+    {
+        if (! filter_var($url, FILTER_VALIDATE_URL)) {
+            return;
+        }
+
+        $escaped = escapeshellarg($url);
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            @pclose(@popen("start \"\" {$escaped}", 'r'));
+        } elseif (PHP_OS_FAMILY === 'Darwin') {
+            @pclose(@popen("open {$escaped} >/dev/null 2>&1 &", 'r'));
+        } else {
+            @pclose(@popen("xdg-open {$escaped} >/dev/null 2>&1 &", 'r'));
+        }
     }
 
     /**

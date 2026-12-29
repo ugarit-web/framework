@@ -263,12 +263,21 @@ class AppNameCommand extends Command
             1
         ) ?? $updated;
 
-        // Replace the previous app name inside the top-level "description" field when present.
+        // Replace the previous app name inside the top-level "description" field when present,
+        // while preserving references to the Ugarit framework itself (e.g. "Ugarit framework").
         if ($oldName !== '' && $oldName !== $newName) {
             $updated = preg_replace_callback(
                 '/^(\s*"description"\s*:\s*")([^"]*)(")/m',
                 static function (array $matches) use ($oldName, $newName): string {
-                    $replaced = str_ireplace($oldName, $newName, $matches[2]);
+                    $description = $matches[2];
+                    $pattern = '/\b'.preg_quote($oldName, '/').'\b/i';
+
+                    // Never replace "Ugarit" when it refers to the underlying framework, core, or ecosystem.
+                    if (strcasecmp($oldName, 'Ugarit') === 0) {
+                        $pattern = '/\b'.preg_quote($oldName, '/').'\b(?!\s+(?:framework|ecosystem|core)\b)/i';
+                    }
+
+                    $replaced = preg_replace($pattern, $newName, $description) ?? $description;
 
                     return $matches[1].$replaced.$matches[3];
                 },

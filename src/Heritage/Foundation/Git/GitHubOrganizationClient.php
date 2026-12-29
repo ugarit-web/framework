@@ -17,11 +17,28 @@ use RuntimeException;
 class GitHubOrganizationClient
 {
     /**
+     * Default public GitHub OAuth App Client ID used for browser-based Device Flow sign-in.
+     *
+     * Note: Device Flow does NOT use a Client Secret. Can be overridden via UGARIT_GITHUB_CLIENT_ID
+     * or the `--client-id` option on `php scribe git:auth`.
+     *
+     * @var string
+     */
+    public const DEFAULT_OAUTH_CLIENT_ID = 'Ov23liXYT9Ifmt7qHAp9';
+
+    /**
      * Base URL for the GitHub REST API.
      *
      * @var string
      */
     protected string $apiBaseUrl;
+
+    /**
+     * Base URL for GitHub OAuth endpoints (Device Flow authorization and token polling).
+     *
+     * @var string
+     */
+    protected string $oauthBaseUrl;
 
     /**
      * Optional custom HTTP transport callback for unit testing without network calls.
@@ -37,11 +54,133 @@ class GitHubOrganizationClient
      *
      * @param  string  $apiBaseUrl  GitHub REST API root URL.
      * @param  callable|null  $transport  Optional HTTP transport override for testing.
+     * @param  string  $oauthBaseUrl  GitHub OAuth web root URL for Device Flow endpoints.
      */
-    public function __construct(string $apiBaseUrl = 'https://api.github.com', ?callable $transport = null)
-    {
+    public function __construct(
+        string $apiBaseUrl = 'https://api.github.com',
+        ?callable $transport = null,
+        string $oauthBaseUrl = 'https://github.com'
+    ) {
         $this->apiBaseUrl = rtrim($apiBaseUrl, '/');
         $this->transport = $transport;
+        $this->oauthBaseUrl = rtrim($oauthBaseUrl, '/');
+    }
+
+    /**
+     * Request a GitHub OAuth Device Flow authorization code for browser-based CLI sign-in.
+     *
+     * @param  string  $clientId  Public GitHub OAuth App Client ID (no secret required).
+     * @param  string  $scope  Space-delimited OAuth scopes to request.
+     * @return array{device_code: string, user_code: string, verification_uri: string, expires_in: int, interval: int}
+     *
+     * @throws \RuntimeException When GitHub rejects the device code request.
+     */
+    public function requestDeviceCode(string $clientId, string $scope = 'repo read:org'): array
+    {
+        $clientId = trim($clientId);
+        if ($clientId === '') {
+            throw new RuntimeException('A GitHub OAuth App Client ID is required for browser sign-in.');
+        }
+
+        $headers = [
+            'Accept: application/json',
+            'Content-Type: application/x-www-form-urlencoded',
+            'User-Agent: Ugarit-Scribe-CLI/1.0',
+        ];
+
+        $body = http_build_query([
+            'client_id' => $clientId,
+            'scope' => $scope,
+        ]);
+
+        $response = $this->request('POST', "{$this->oauthBaseUrl}/login/device/code", $headers, $body);
+        $data = (array) json_decode($response['body'], true);
+
+        if ($response['status'] !== 200 || empty($data['device_code']) || empty($data['user_code'])) {
+            $error = (string) ($data['error_description'] ?? ($data['error'] ?? $this->extractMessage($response['body'])));
+
+            throw new RuntimeException(
+                sprintf('GitHub device authorization request failed (HTTP %d): %s', $response['status'], $error)
+            );
+        }
+
+        return [
+            'device_code' => (string) $data['device_code'],
+            'user_code' => (string) $data['user_code'],
+            'verification_uri' => (string) ($data['verification_uri'] ?? 'https://github.com/login/device'),
+            'expires_in' => max(1, (int) ($data['expires_in'] ?? 900)),
+            'interval' => max(1, (int) ($data['interval'] ?? 5)),
+        ];
+    }
+
+    /**
+     * Poll GitHub's OAuth Device Flow token endpoint until the user approves access in the browser.
+     *
+     * @param  string  $clientId  Public GitHub OAuth App Client ID.
+     * @param  string  $deviceCode  Device code returned by {@see requestDeviceCode()}.
+     * @param  int  $interval  Initial polling interval in seconds.
+     * @param  int  $expiresIn  Maximum seconds to keep polling before timing out.
+     * @param  callable|null  $sleep  Optional sleep callback `fn(int $seconds): void` for unit testing.
+     * @return string Issued GitHub OAuth access token.
+     *
+     * @throws \RuntimeException When authorization is denied, expires, or fails.
+     */
+    public function pollDeviceAccessToken(
+        string $clientId,
+        string $deviceCode,
+        int $interval = 5,
+        int $expiresIn = 900,
+        ?callable $sleep = null
+    ): string {
+        $headers = [
+            'Accept: application/json',
+            'Content-Type: application/x-www-form-urlencoded',
+            'User-Agent: Ugarit-Scribe-CLI/1.0',
+        ];
+
+        $body = http_build_query([
+            'client_id' => trim($clientId),
+            'device_code' => $deviceCode,
+            'grant_type' => 'urn:ietf:params:oauth:grant-type:device_code',
+        ]);
+
+        $waitSeconds = max(1, $interval);
+        $elapsed = 0;
+        $sleepFn = $sleep ?? static function (int $seconds): void {
+            sleep($seconds);
+        };
+
+        while ($elapsed < $expiresIn) {
+            $sleepFn($waitSeconds);
+            $elapsed += $waitSeconds;
+
+            $response = $this->request('POST', "{$this->oauthBaseUrl}/login/oauth/access_token", $headers, $body);
+            $data = (array) json_decode($response['body'], true);
+
+            if (! empty($data['access_token'])) {
+                return (string) $data['access_token'];
+            }
+
+            $error = (string) ($data['error'] ?? '');
+
+            // Continue polling while the user has not yet completed browser approval.
+            if ($error === 'authorization_pending') {
+                continue;
+            }
+
+            // Honor RFC 8628 slow_down backoff instruction (increase interval by 5 seconds).
+            if ($error === 'slow_down') {
+                $waitSeconds = isset($data['interval']) ? max($waitSeconds + 1, (int) $data['interval']) : $waitSeconds + 5;
+
+                continue;
+            }
+
+            $description = (string) ($data['error_description'] ?? ($error !== '' ? $error : $this->extractMessage($response['body'])));
+
+            throw new RuntimeException("GitHub browser authorization failed: {$description}");
+        }
+
+        throw new RuntimeException('GitHub browser authorization timed out before approval was completed.');
     }
 
     /**
