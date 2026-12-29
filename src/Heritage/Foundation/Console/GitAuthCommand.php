@@ -289,7 +289,7 @@ class GitAuthCommand extends Command
      */
     protected function authenticateViaBrowser(GitHubOrganizationClient $github, string $clientId): string
     {
-        $device = $github->requestDeviceCode($clientId, 'repo read:org');
+        $device = $github->requestDeviceCode($clientId, 'repo read:org workflow');
 
         $this->newLine();
         $this->components->info('One-time GitHub browser authorization:');
@@ -363,6 +363,7 @@ class GitAuthCommand extends Command
             $replacements = [
                 "/('organization'\s*=>\s*env\('UGARIT_GIT_ORG',\s*)'[^']*'\)/" => "$1'{$organization}')",
                 "/('artifacts_organization'\s*=>\s*env\('UGARIT_GIT_ARTIFACTS_ORG',\s*)'[^']*'\)/" => "$1'{$artifactsOrg}')",
+                "/('artifacts_organization'\s*=>\s*env\('UGARIT_GIT_ARTIFACTS_ORG',\s*env\('UGARIT_GIT_ORG',\s*)'[^']*'\)\)/" => "$1'{$artifactsOrg}'))",
                 "/('repo_prefix'\s*=>\s*env\('UGARIT_GIT_REPO_PREFIX',\s*)'[^']*'\)/" => "$1'{$repoPrefix}')",
                 "/('visibility'\s*=>\s*env\('UGARIT_GIT_VISIBILITY',\s*)'[^']*'\)/" => "$1'{$visibility}')",
             ];
