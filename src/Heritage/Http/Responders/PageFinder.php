@@ -16,10 +16,9 @@ use InvalidArgumentException;
  * resources/js/apps/{app}, so a page is named after its application:
  * 1. Application notation: "app/PagePath" (e.g. "panel/Dashboard", "auth/Login") is
  *    resources/js/apps/{app}/pages/{PagePath}.
- * 2. Artifact notation: "artifact::PagePath" (e.g. "i18n::language/Index") is a page of the
- *    artifact under resources/js/apps/panel/pages/{artifact}, resources/js/artifacts/{artifact}/pages,
- *    the legacy resources/js/apps/panel/artifacts/{artifact}/pages, or of its package,
- *    artifacts/{artifact}/resources/js/pages.
+ * 2. Artifact notation: "artifact::PagePath" (e.g. "i18n::language/Index") is a panel page
+ *    owned by the panel app under resources/js/apps/panel/pages/{artifact}, which renders
+ *    the decoupled partials stored in resources/js/artifacts/{artifact}/partials.
  * A frontend without resources/js/apps keeps finding its pages in the given paths
  * (config('inertia.pages.paths'), resources/js/pages by default).
  */
@@ -85,11 +84,9 @@ class PageFinder extends FileViewFinder
         if (str_contains($page, '::')) {
             [$artifact, $path] = explode('::', $page, 2);
 
+            // Artifact pages belong inside apps/panel/pages/{artifact}; frontend artifacts hold partials only.
             return [[
                 resource_path("js/apps/panel/pages/{$artifact}"),
-                resource_path("js/artifacts/{$artifact}/pages"),
-                resource_path("js/apps/panel/artifacts/{$artifact}/pages"),
-                base_path("artifacts/{$artifact}/resources/js/pages"),
             ], $path];
         }
 
