@@ -12,7 +12,7 @@ return [
     'name' => '{{ name }}',
     'singular' => '{{ name }}',
     'plural' => '{{ plural }}',
-    'plural_definite' => 'The {{ plural }}',
+    'plural_definite' => '{{ plural }}',
 
     /*
     |--------------------------------------------------------------------------
