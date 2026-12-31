@@ -86,7 +86,8 @@ class ReactStack extends VueStack
         $files = [
             ['path' => "types/{$model}/{$model}.d.ts", 'stub' => 'react/pages/types.d.ts'],
             ['path' => "layouts/{$Model}Layout.tsx", 'stub' => 'react/pages/Layout.tsx'],
-            ['path' => "pages/{$model}/partials/index.ts", 'stub' => 'react/pages/partials.index.ts'],
+            // Keep reusable partials decoupled under resources/js/artifacts/{artifact}/partials/{model}.
+            ['path' => "partials/{$model}/index.ts", 'stub' => 'react/pages/partials.index.ts'],
         ];
 
         $map = [
@@ -116,7 +117,7 @@ class ReactStack extends VueStack
         foreach ($partials as $file => $op) {
             if ($has($op)) {
                 $files[] = [
-                    'path' => "pages/{$model}/partials/{$file}",
+                    'path' => "partials/{$model}/{$file}",
                     'stub' => "react/pages/partials/{$file}",
                 ];
             }

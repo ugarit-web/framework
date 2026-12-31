@@ -2,7 +2,7 @@ import { Head } from '@inertiajs/react';
 import { EntityTranslationsTable } from '@/apps/panel/components/artifact/partials/EntityTranslationsTable';
 import type { EntityFieldDefinition } from '@/apps/panel/components/artifact/partials/EntityStoreForm';
 import [[ Model ]]Layout from '@artifact/[[ artifact ]]/layouts/[[ Model ]]Layout';
-import { Summary } from '@artifact/[[ artifact ]]/pages/[[ model ]]/partials';
+import { Summary } from '@artifact/[[ artifact ]]/partials/[[ model ]]';
 import type { [[ Model ]] } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
 import { useLocale } from '@/hooks/use-locale';
 import { toDisplayString } from '@/lib/formatValue';

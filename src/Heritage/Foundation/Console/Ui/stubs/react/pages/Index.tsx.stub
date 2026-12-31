@@ -1,6 +1,6 @@
 import { Head } from '@inertiajs/react';
 import { [[ Artifact ]]Layout } from '@artifact/[[ artifact ]]/layouts';
-import { [[ indexPartials ]] } from '@artifact/[[ artifact ]]/pages/[[ model ]]/partials';
+import { [[ indexPartials ]] } from '@artifact/[[ artifact ]]/partials/[[ model ]]';
 import type { [[ Model ]]Collection } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
 import HeadingSmall from '@/components/heading-small';
 import { useLocale } from '@/hooks/use-locale';
