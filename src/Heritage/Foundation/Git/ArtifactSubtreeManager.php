@@ -50,16 +50,17 @@ class ArtifactSubtreeManager
     ];
 
     /**
-     * Default repository name prefixes clearly distinguishing backend vs frontend units
+     * Default repository name prefixes clearly distinguishing domain artifacts, backend apps,
+     * reusable frontend kits (partials/types/layouts/navigation without pages), and delivery surfaces
      * inside a single company or project GitHub organization.
      *
      * @var array<string, string>
      */
     public const DEFAULT_UNIT_PREFIXES = [
-        self::UNIT_ARTIFACT => 'backend-artifact-',
-        self::UNIT_APP => 'backend-app-',
-        self::UNIT_UI_ARTIFACT => 'frontend-artifact-',
-        self::UNIT_UI_APP => 'frontend-app-',
+        self::UNIT_ARTIFACT => 'artifact-',
+        self::UNIT_APP => 'app-',
+        self::UNIT_UI_ARTIFACT => 'kit-',
+        self::UNIT_UI_APP => 'surface-',
     ];
 
     /**
@@ -105,7 +106,7 @@ class ArtifactSubtreeManager
      * Build the target repository name for an artifact or unit using the configured prefix.
      *
      * @param  string  $slug  Unit slug (e.g. "i18n", "panel").
-     * @param  string  $repoPrefix  Optional repository prefix (e.g. "backend-artifact-").
+     * @param  string  $repoPrefix  Optional repository prefix (e.g. "artifact-", "kit-", "surface-").
      * @return string
      */
     public function formatRepositoryName(string $slug, string $repoPrefix = ''): string

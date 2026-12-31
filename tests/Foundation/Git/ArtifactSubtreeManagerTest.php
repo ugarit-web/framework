@@ -54,14 +54,14 @@ class ArtifactSubtreeManagerTest extends TestCase
         $manager = new ArtifactSubtreeManager;
 
         // Built-in unambiguous defaults inside one organization.
-        $this->assertSame('backend-artifact-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_ARTIFACT));
-        $this->assertSame('backend-app-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_APP));
-        $this->assertSame('frontend-artifact-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_UI_ARTIFACT));
-        $this->assertSame('frontend-app-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_UI_APP));
+        $this->assertSame('artifact-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_ARTIFACT));
+        $this->assertSame('app-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_APP));
+        $this->assertSame('kit-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_UI_ARTIFACT));
+        $this->assertSame('surface-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_UI_APP));
 
         // Legacy single prefix only affects backend artifacts when per-kind config is absent.
         $this->assertSame('legacy-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_ARTIFACT, null, null, 'legacy-'));
-        $this->assertSame('backend-app-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_APP, null, null, 'legacy-'));
+        $this->assertSame('app-', $manager->resolveUnitPrefix(ArtifactSubtreeManager::UNIT_APP, null, null, 'legacy-'));
 
         // Per-kind configuration overrides defaults and legacy values.
         $configured = [
