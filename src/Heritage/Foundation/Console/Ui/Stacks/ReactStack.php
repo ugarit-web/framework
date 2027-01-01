@@ -60,7 +60,8 @@ class ReactStack extends VueStack
         $replace = $this->panelReplacements($artifact);
 
         return array_map(fn (array $file) => [...$file, 'replace' => $replace], [
-            ['path' => 'pages/artifact/Show.tsx', 'stub' => 'react/panel/Show.tsx'],
+            // Keep the artifact summary page under apps/panel/pages/{artifact} per the Frontend Artifact Law.
+            ['path' => "pages/{$artifact}/artifact/Show.tsx", 'stub' => 'react/panel/Show.tsx', 'root' => 'panel'],
             ['path' => 'types/artifact/summary.d.ts', 'stub' => 'react/panel/summary.d.ts'],
         ]);
     }
@@ -91,15 +92,16 @@ class ReactStack extends VueStack
         ];
 
         $map = [
-            'index' => ["pages/{$model}/Index.tsx", 'react/pages/Index.tsx'],
-            'show' => ["pages/{$model}/Show.tsx", 'react/pages/Show.tsx'],
-            'create' => ["pages/{$model}/Create.tsx", 'react/pages/Create.tsx'],
-            'edit' => ["pages/{$model}/Edit.tsx", 'react/pages/Edit.tsx'],
+            'index' => ["pages/{$blueprint->artifact}/{$model}/Index.tsx", 'react/pages/Index.tsx'],
+            'show' => ["pages/{$blueprint->artifact}/{$model}/Show.tsx", 'react/pages/Show.tsx'],
+            'create' => ["pages/{$blueprint->artifact}/{$model}/Create.tsx", 'react/pages/Create.tsx'],
+            'edit' => ["pages/{$blueprint->artifact}/{$model}/Edit.tsx", 'react/pages/Edit.tsx'],
         ];
 
         foreach ($map as $op => [$path, $stub]) {
             if ($has($op)) {
-                $files[] = ['path' => $path, 'stub' => $stub];
+                // Emit Inertia pages under apps/panel/pages/{artifact} instead of inside the artifact kit.
+                $files[] = ['path' => $path, 'stub' => $stub, 'root' => 'panel'];
             }
         }
 

@@ -3,7 +3,7 @@ import { [[ Artifact ]]Layout } from '@artifact/[[ artifact ]]/layouts';
 import {
     DestroyDialog,
     UpdateDialog,
-} from '@artifact/[[ artifact ]]/pages/[[ model ]]/partials';
+} from '@artifact/[[ artifact ]]/partials/[[ model ]]';
 import type { [[ Model ]] } from '@artifact/[[ artifact ]]/types/[[ model ]]/[[ model ]]';
 import HeadingSmall from '@/components/heading-small';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';

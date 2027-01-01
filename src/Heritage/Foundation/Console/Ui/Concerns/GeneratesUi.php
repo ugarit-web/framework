@@ -167,7 +167,11 @@ trait GeneratesUi
     protected function writeFiles(string $directory, array $files, array $replace = []): void
     {
         foreach ($files as $file) {
-            $path = "{$directory}/{$file['path']}";
+            // Allow stacks (such as ReactStack) to place delivery-surface pages under apps/panel.
+            $base = ($file['root'] ?? null) === 'panel'
+                ? $this->panelPath()
+                : $directory;
+            $path = "{$base}/{$file['path']}";
 
             if (($file['ensure'] ?? false) && $this->files->exists($path)) {
                 continue;
